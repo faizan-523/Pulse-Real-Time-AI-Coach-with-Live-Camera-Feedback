@@ -1,0 +1,1340 @@
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:camera/camera.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
+
+import '../../core/theme/app_colors.dart';
+
+class CameraCoachScreen extends StatefulWidget {
+  const CameraCoachScreen({super.key});
+
+  @override
+  State<CameraCoachScreen> createState() => _CameraCoachScreenState();
+}
+
+class _CameraCoachScreenState extends State<CameraCoachScreen> {
+  CameraController? _controller;
+
+  final PoseDetector _poseDetector = PoseDetector(
+    options: PoseDetectorOptions(
+      mode: PoseDetectionMode.stream,
+      model: PoseDetectionModel.base,
+    ),
+  );
+
+  List<CameraDescription> _cameras = [];
+  int _selectedCamera = 0;
+
+  bool _isLoading = true;
+  bool _isProcessing = false;
+
+  String? _error;
+  bool _bodyDetected = false;
+  int _landmarkCount = 0;
+  List<Pose> _detectedPoses = [];
+  Size _imageSize = Size.zero;
+  bool _debugPrinted = false;
+
+  // Rule-based form score (0-100) and angle feedback for active exercise
+  int _formScore = 0;
+  String _formFeedback = 'GET READY - STAND STRAIGHT';
+
+  // Squat tracking
+  int _squatFormScore = 0;
+  String _squatFeedback = 'GET READY';
+  int _squatReps = 0;
+  bool _isSquattingDown = false;
+  double _kneeAngle = 180;
+  String _squatStatus = 'STAND STRAIGHT';
+
+  // Push-up tracking
+  int _pushUpReps = 0;
+  bool _isPushUpDown = false;
+  double _elbowAngle = 180;
+  String _pushUpStatus = 'READY';
+
+  // Bicep curl tracking
+  int _bicepCurlReps = 0;
+  bool _isBicepCurled = false;
+  bool _bicepStartedExtended = false;
+  String _bicepCurlStatus = 'EXTEND YOUR ARMS';
+
+  // Walking lunge tracking
+  int _lungeReps = 0;
+  bool _isLungeDown = false;
+  double _lungeAngle = 180;
+  String _lungeStatus = 'STAND STRAIGHT';
+
+  // Shoulder Press tracking
+  int _shoulderPressReps = 0;
+  bool _isShoulderPressedUp = false;
+  double _shoulderAngle = 0;
+  String _shoulderPressStatus = 'READY';
+
+  // Plank tracking
+  int _plankSeconds = 0;
+  bool _isPlankHolding = false;
+  double _plankAngle = 0;
+  String _plankStatus = 'GET INTO PLANK POSITION';
+  DateTime? _plankStartTime;
+
+  String _selectedExercise = 'Squats';
+
+  int get _totalPlankSeconds {
+    if (_isPlankHolding && _plankStartTime != null) {
+      final currentElapsed =
+          DateTime.now().difference(_plankStartTime!).inSeconds;
+      return _plankSeconds + (currentElapsed > 0 ? currentElapsed : 0);
+    }
+    return _plankSeconds;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _initializeCamera();
+  }
+
+  Future<void> _initializeCamera() async {
+    try {
+      _cameras = await availableCameras();
+
+      if (_cameras.isEmpty) {
+        throw Exception('No camera found.');
+      }
+
+      final backCamera = _cameras.indexWhere(
+            (camera) => camera.lensDirection == CameraLensDirection.back,
+      );
+
+      _selectedCamera = backCamera == -1 ? 0 : backCamera;
+      await _startCamera();
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _error = e.toString();
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _startCamera() async {
+    final previousController = _controller;
+    _controller = null;
+
+    if (previousController != null) {
+      await previousController.dispose();
+    }
+
+    if (!mounted) return;
+
+    final controller = CameraController(
+      _cameras[_selectedCamera],
+      ResolutionPreset.medium,
+      enableAudio: false,
+      imageFormatGroup: Platform.isAndroid
+          ? ImageFormatGroup.nv21
+          : ImageFormatGroup.bgra8888,
+    );
+
+    _controller = controller;
+
+    try {
+      await controller.initialize();
+
+      if (!mounted || _controller != controller) return;
+
+      await controller.startImageStream(_processCameraImage);
+
+      if (!mounted) return;
+
+      setState(() {
+        _isLoading = false;
+        _error = null;
+      });
+    } catch (e) {
+      await controller.dispose();
+
+      if (!mounted) return;
+
+      setState(() {
+        _error = 'Camera error: $e';
+        _isLoading = false;
+      });
+    }
+  }
+
+  double? _calculateAngle(
+      PoseLandmark? first,
+      PoseLandmark? middle,
+      PoseLandmark? last,
+      ) {
+    if (first == null || middle == null || last == null) {
+      return null;
+    }
+
+    if (first.likelihood < 0.5 ||
+        middle.likelihood < 0.5 ||
+        last.likelihood < 0.5) {
+      return null;
+    }
+
+    final radians = math.atan2(
+      first.y - middle.y,
+      first.x - middle.x,
+    ) -
+        math.atan2(
+          last.y - middle.y,
+          last.x - middle.x,
+        );
+
+    var degrees = radians.abs() * 180 / math.pi;
+
+    if (degrees > 180) {
+      degrees = 360 - degrees;
+    }
+
+    return degrees;
+  }
+
+  double? _calculateKneeAngle(Pose pose) {
+    final leftAngle = _calculateAngle(
+      pose.landmarks[PoseLandmarkType.leftHip],
+      pose.landmarks[PoseLandmarkType.leftKnee],
+      pose.landmarks[PoseLandmarkType.leftAnkle],
+    );
+
+    final rightAngle = _calculateAngle(
+      pose.landmarks[PoseLandmarkType.rightHip],
+      pose.landmarks[PoseLandmarkType.rightKnee],
+      pose.landmarks[PoseLandmarkType.rightAnkle],
+    );
+
+    if (leftAngle != null && rightAngle != null) {
+      return (leftAngle + rightAngle) / 2;
+    }
+
+    return leftAngle ?? rightAngle;
+  }
+
+  double? _calculateLungeKneeAngle(Pose pose) {
+    final leftAngle = _calculateAngle(
+      pose.landmarks[PoseLandmarkType.leftHip],
+      pose.landmarks[PoseLandmarkType.leftKnee],
+      pose.landmarks[PoseLandmarkType.leftAnkle],
+    );
+
+    final rightAngle = _calculateAngle(
+      pose.landmarks[PoseLandmarkType.rightHip],
+      pose.landmarks[PoseLandmarkType.rightKnee],
+      pose.landmarks[PoseLandmarkType.rightAnkle],
+    );
+
+    if (leftAngle != null && rightAngle != null) {
+      return math.min(leftAngle, rightAngle);
+    }
+
+    return leftAngle ?? rightAngle;
+  }
+
+  double? _calculateShoulderPressAngle(Pose pose) {
+    final leftAngle = _calculateAngle(
+      pose.landmarks[PoseLandmarkType.leftHip],
+      pose.landmarks[PoseLandmarkType.leftShoulder],
+      pose.landmarks[PoseLandmarkType.leftElbow],
+    );
+
+    final rightAngle = _calculateAngle(
+      pose.landmarks[PoseLandmarkType.rightHip],
+      pose.landmarks[PoseLandmarkType.rightShoulder],
+      pose.landmarks[PoseLandmarkType.rightElbow],
+    );
+
+    if (leftAngle != null && rightAngle != null) {
+      return (leftAngle + rightAngle) / 2;
+    }
+
+    return leftAngle ?? rightAngle;
+  }
+
+  double? _calculatePlankAngle(Pose pose) {
+    final leftAngle = _calculateAngle(
+      pose.landmarks[PoseLandmarkType.leftShoulder],
+      pose.landmarks[PoseLandmarkType.leftHip],
+      pose.landmarks[PoseLandmarkType.leftAnkle],
+    );
+
+    final rightAngle = _calculateAngle(
+      pose.landmarks[PoseLandmarkType.rightShoulder],
+      pose.landmarks[PoseLandmarkType.rightHip],
+      pose.landmarks[PoseLandmarkType.rightAnkle],
+    );
+
+    if (leftAngle != null && rightAngle != null) {
+      return (leftAngle + rightAngle) / 2;
+    }
+
+    return leftAngle ?? rightAngle;
+  }
+
+  double? _calculateElbowAngle(Pose pose) {
+    final leftAngle = _calculateAngle(
+      pose.landmarks[PoseLandmarkType.leftShoulder],
+      pose.landmarks[PoseLandmarkType.leftElbow],
+      pose.landmarks[PoseLandmarkType.leftWrist],
+    );
+
+    final rightAngle = _calculateAngle(
+      pose.landmarks[PoseLandmarkType.rightShoulder],
+      pose.landmarks[PoseLandmarkType.rightElbow],
+      pose.landmarks[PoseLandmarkType.rightWrist],
+    );
+
+    if (leftAngle != null && rightAngle != null) {
+      return (leftAngle + rightAngle) / 2;
+    }
+
+    return leftAngle ?? rightAngle;
+  }
+
+  (int, String) _evaluateSquatForm(double angle) {
+    if (angle >= 160) {
+      return (100, 'GOOD STANDING POSITION');
+    } else if (angle >= 100 && angle < 160) {
+      return (85, 'CONTROL YOUR MOVEMENT');
+    } else if (angle >= 70 && angle < 100) {
+      return (100, 'GOOD SQUAT DEPTH');
+    } else {
+      return (60, 'CHECK YOUR KNEE POSITION');
+    }
+  }
+
+  (int, String) _evaluatePushUpForm(double angle) {
+    if (angle >= 160) {
+      return (95, 'STRONG PLANK LOCKOUT');
+    } else if (angle >= 90 && angle < 160) {
+      return (85, 'LOWER CHEST TOWARD FLOOR');
+    } else if (angle >= 65 && angle < 90) {
+      return (100, 'DEEP PUSH-UP ELBOW ANGLE');
+    } else {
+      return (65, 'ELBOWS BENT TOO FAR - RAISE SLIGHTLY');
+    }
+  }
+
+  (int, String) _evaluateBicepCurlForm(double angle) {
+    if (angle > 150) {
+      return (95, 'ARMS EXTENDED - READY TO CURL');
+    } else if (angle >= 65 && angle <= 150) {
+      return (80, 'KEEP ELBOWS TUCKED AND CURL UP');
+    } else if (angle >= 30 && angle < 65) {
+      return (100, 'STRONG PEAK BICEP CONTRACTION');
+    } else {
+      return (70, 'OVER-CURLED - CONTROL LOWERING');
+    }
+  }
+
+  (int, String) _evaluateLungeForm(double angle) {
+    if (angle >= 155) {
+      return (95, 'UPRIGHT STANCE - STEP INTO LUNGE');
+    } else if (angle >= 110 && angle < 155) {
+      return (80, 'SINK DEEPER TOWARD 90 DEGREES');
+    } else if (angle >= 75 && angle < 110) {
+      return (100, 'SOLID FRONT KNEE LUNGE ANGLE');
+    } else {
+      return (65, 'FRONT KNEE BENT TOO FAR - KEEP TORSO TALL');
+    }
+  }
+
+  (int, String) _evaluateShoulderPressForm(double angle) {
+    if (angle >= 150) {
+      return (100, 'FULL OVERHEAD PRESS EXTENSION');
+    } else if (angle >= 100 && angle < 150) {
+      return (85, 'PRESS ARMS HIGHER OVERHEAD');
+    } else if (angle >= 65 && angle < 100) {
+      return (90, 'GOOD RACKED START POSITION');
+    } else {
+      return (60, 'RAISE ELBOWS TO SHOULDER HEIGHT');
+    }
+  }
+
+  (int, String) _evaluatePlankForm(double? angle) {
+    if (angle == null) {
+      return (0, 'MOVE INTO CAMERA VIEW');
+    }
+    if (angle >= 165 && angle <= 180) {
+      return (100, 'STRAIGHT BODY LINE - CORE ENGAGED');
+    } else if (angle >= 155 && angle < 165) {
+      return (85, 'SLIGHT HIP DIP - TIGHTEN CORE');
+    } else if (angle > 180 && angle <= 190) {
+      return (85, 'HIPS SLIGHTLY HIGH - LEVEL OUT');
+    } else {
+      return (40, 'FORM BROKEN - TIMER PAUSED');
+    }
+  }
+
+  String _initialFeedbackForExercise(String exercise) {
+    switch (exercise) {
+      case 'Squats':
+        return 'GET READY';
+      case 'Push-ups':
+        return 'GET IN PLANK - LOWER CHEST';
+      case 'Bicep Curls':
+        return 'EXTEND ARMS TO START';
+      case 'Lunges':
+        return 'STAND TALL - STEP FORWARD';
+      case 'Shoulder Press':
+        return 'BRING ARMS TO SHOULDER LEVEL';
+      case 'Plank':
+        return 'ALIGN SHOULDERS, HIPS, AND ANKLES';
+      default:
+        return 'GET READY';
+    }
+  }
+
+  void _commitAndFreezePlankTimer() {
+    if (_isPlankHolding && _plankStartTime != null) {
+      final elapsed = DateTime.now().difference(_plankStartTime!).inSeconds;
+      if (elapsed > 0) {
+        _plankSeconds += elapsed;
+      }
+    }
+    _isPlankHolding = false;
+    _plankStartTime = null;
+  }
+
+  void _handleMissingJointData() {
+    _formScore = 0;
+    _formFeedback = 'MOVE INTO CAMERA VIEW';
+
+    if (_selectedExercise == 'Squats') {
+      _squatFormScore = 0;
+      _squatFeedback = 'MOVE INTO CAMERA VIEW';
+      _isSquattingDown = false;
+      _squatStatus = 'POSITION IN VIEW';
+    } else if (_selectedExercise == 'Push-ups') {
+      _isPushUpDown = false;
+      _pushUpStatus = 'POSITION IN VIEW';
+    } else if (_selectedExercise == 'Bicep Curls') {
+      _isBicepCurled = false;
+      _bicepStartedExtended = false;
+      _bicepCurlStatus = 'POSITION IN VIEW';
+    } else if (_selectedExercise == 'Lunges') {
+      _isLungeDown = false;
+      _lungeStatus = 'POSITION IN VIEW';
+    } else if (_selectedExercise == 'Shoulder Press') {
+      _isShoulderPressedUp = false;
+      _shoulderPressStatus = 'POSITION IN VIEW';
+    } else if (_selectedExercise == 'Plank') {
+      _commitAndFreezePlankTimer();
+      _plankStatus = 'TIMER PAUSED - MOVE INTO VIEW';
+    }
+  }
+
+  Future<void> _processCameraImage(CameraImage image) async {
+    if (_isProcessing) return;
+
+    _isProcessing = true;
+
+    if (!_debugPrinted) {
+      debugPrint('IMAGE SIZE: ${image.width} x ${image.height}');
+      debugPrint('PREVIEW SIZE: ${_controller?.value.previewSize}');
+      debugPrint(
+        'DEVICE ORIENTATION: ${_controller?.value.deviceOrientation}',
+      );
+      _debugPrinted = true;
+    }
+
+    try {
+      final inputImage = _inputImageFromCameraImage(image);
+
+      if (inputImage == null) return;
+
+      final poses = await _poseDetector.processImage(inputImage);
+      if (!mounted) return;
+
+      final pose = poses.isNotEmpty ? poses.first : null;
+      final detected = pose != null;
+      final count = pose?.landmarks.length ?? 0;
+
+      final kneeAngle =
+      pose == null ? null : _calculateKneeAngle(pose);
+      final elbowAngle =
+      pose == null ? null : _calculateElbowAngle(pose);
+      final lungeAngle =
+      pose == null ? null : _calculateLungeKneeAngle(pose);
+      final shoulderPressAngle =
+      pose == null ? null : _calculateShoulderPressAngle(pose);
+      final plankAngle =
+      pose == null ? null : _calculatePlankAngle(pose);
+
+      setState(() {
+        _detectedPoses = poses;
+        _bodyDetected = detected;
+        _landmarkCount = count;
+
+        // The camera image is landscape-sized while the preview is portrait.
+        _imageSize = Size(
+          image.height.toDouble(),
+          image.width.toDouble(),
+        );
+
+        if (_selectedExercise == 'Squats') {
+          if (!detected || kneeAngle == null) {
+            _handleMissingJointData();
+          } else {
+            _kneeAngle = kneeAngle;
+
+            final evaluation = _evaluateSquatForm(kneeAngle);
+            _squatFormScore = evaluation.$1;
+            _squatFeedback = evaluation.$2;
+            _formScore = evaluation.$1;
+            _formFeedback = evaluation.$2;
+
+            if (kneeAngle < 100 && !_isSquattingDown) {
+              _isSquattingDown = true;
+              _squatStatus = 'GOING DOWN';
+            } else if (kneeAngle > 160 && _isSquattingDown) {
+              _squatReps++;
+              _isSquattingDown = false;
+              _squatStatus = 'REP COMPLETED';
+            } else if (!_isSquattingDown) {
+              _squatStatus = 'STAND STRAIGHT';
+            }
+          }
+        } else if (_selectedExercise == 'Push-ups') {
+          if (!detected || elbowAngle == null) {
+            _handleMissingJointData();
+          } else {
+            _elbowAngle = elbowAngle;
+
+            final evaluation = _evaluatePushUpForm(elbowAngle);
+            _formScore = evaluation.$1;
+            _formFeedback = evaluation.$2;
+
+            if (elbowAngle < 90 && !_isPushUpDown) {
+              _isPushUpDown = true;
+              _pushUpStatus = 'GOING DOWN';
+            } else if (elbowAngle > 160 && _isPushUpDown) {
+              _pushUpReps++;
+              _isPushUpDown = false;
+              _pushUpStatus = 'REP COMPLETED';
+            } else if (_isPushUpDown) {
+              _pushUpStatus = 'PUSHING UP';
+            } else {
+              _pushUpStatus = 'READY';
+            }
+          }
+        } else if (_selectedExercise == 'Bicep Curls') {
+          if (!detected || elbowAngle == null) {
+            _handleMissingJointData();
+          } else {
+            _elbowAngle = elbowAngle;
+
+            final evaluation = _evaluateBicepCurlForm(elbowAngle);
+            _formScore = evaluation.$1;
+            _formFeedback = evaluation.$2;
+
+            // First establish a fully extended starting position.
+            if (elbowAngle > 150 && !_isBicepCurled) {
+              _bicepStartedExtended = true;
+              _bicepCurlStatus = 'READY TO CURL';
+            }
+
+            // The curl is registered when the elbow bends sufficiently.
+            if (_bicepStartedExtended &&
+                elbowAngle < 65 &&
+                !_isBicepCurled) {
+              _isBicepCurled = true;
+              _bicepCurlStatus = 'CONTRACTED';
+            } else if (_isBicepCurled && elbowAngle > 150) {
+              _bicepCurlReps++;
+              _isBicepCurled = false;
+              _bicepStartedExtended = true;
+              _bicepCurlStatus = 'REP COMPLETED';
+            } else if (_isBicepCurled) {
+              _bicepCurlStatus = 'LOWER SLOWLY';
+            } else if (!_bicepStartedExtended) {
+              _bicepCurlStatus = 'EXTEND YOUR ARMS';
+            }
+          }
+        } else if (_selectedExercise == 'Lunges') {
+          if (!detected || lungeAngle == null) {
+            _handleMissingJointData();
+          } else {
+            _lungeAngle = lungeAngle;
+
+            final evaluation = _evaluateLungeForm(lungeAngle);
+            _formScore = evaluation.$1;
+            _formFeedback = evaluation.$2;
+
+            if (lungeAngle < 110 && !_isLungeDown) {
+              _isLungeDown = true;
+              _lungeStatus = 'LOWER POSITION';
+            } else if (lungeAngle > 155 && _isLungeDown) {
+              _lungeReps++;
+              _isLungeDown = false;
+              _lungeStatus = 'REP COMPLETED';
+            } else if (_isLungeDown) {
+              _lungeStatus = 'PUSH BACK UP';
+            } else {
+              _lungeStatus = 'STAND STRAIGHT';
+            }
+          }
+        } else if (_selectedExercise == 'Shoulder Press') {
+          if (!detected || shoulderPressAngle == null) {
+            _handleMissingJointData();
+          } else {
+            _shoulderAngle = shoulderPressAngle;
+
+            final evaluation =
+            _evaluateShoulderPressForm(shoulderPressAngle);
+            _formScore = evaluation.$1;
+            _formFeedback = evaluation.$2;
+
+            if (shoulderPressAngle > 145 &&
+                !_isShoulderPressedUp) {
+              _isShoulderPressedUp = true;
+              _shoulderPressStatus = 'ARMS UP';
+            } else if (shoulderPressAngle < 100 &&
+                _isShoulderPressedUp) {
+              _shoulderPressReps++;
+              _isShoulderPressedUp = false;
+              _shoulderPressStatus = 'REP COMPLETED';
+            } else if (_isShoulderPressedUp) {
+              _shoulderPressStatus = 'LOWER ARMS';
+            } else {
+              _shoulderPressStatus = 'PRESS UP';
+            }
+          }
+        } else if (_selectedExercise == 'Plank') {
+          if (!detected || plankAngle == null) {
+            _handleMissingJointData();
+          } else {
+            _plankAngle = plankAngle;
+
+            final evaluation = _evaluatePlankForm(plankAngle);
+            _formScore = evaluation.$1;
+            _formFeedback = evaluation.$2;
+
+            if (plankAngle >= 155 && plankAngle <= 180) {
+              if (!_isPlankHolding) {
+                _isPlankHolding = true;
+                _plankStartTime = DateTime.now();
+              }
+
+              _plankStatus = 'GREAT FORM - HOLD';
+            } else {
+              _commitAndFreezePlankTimer();
+              _plankStatus = 'FORM INVALID - TIMER PAUSED';
+            }
+          }
+        }
+      });
+    } catch (e) {
+      debugPrint('Pose detection error: $e');
+    } finally {
+      _isProcessing = false;
+    }
+  }
+
+  InputImage? _inputImageFromCameraImage(CameraImage image) {
+    final controller = _controller;
+
+    if (controller == null || !controller.value.isInitialized) {
+      return null;
+    }
+
+    final camera = _cameras[_selectedCamera];
+
+    const orientations = {
+      DeviceOrientation.portraitUp: 0,
+      DeviceOrientation.landscapeLeft: 90,
+      DeviceOrientation.portraitDown: 180,
+      DeviceOrientation.landscapeRight: 270,
+    };
+
+    final sensorOrientation = camera.sensorOrientation;
+    InputImageRotation? rotation;
+
+    if (Platform.isIOS) {
+      rotation = InputImageRotationValue.fromRawValue(
+        sensorOrientation,
+      );
+    } else if (Platform.isAndroid) {
+      var rotationCompensation =
+      orientations[controller.value.deviceOrientation];
+
+      if (rotationCompensation == null) return null;
+
+      if (camera.lensDirection == CameraLensDirection.front) {
+        rotationCompensation =
+            (sensorOrientation + rotationCompensation) % 360;
+      } else {
+        rotationCompensation =
+            (sensorOrientation - rotationCompensation + 360) % 360;
+      }
+
+      rotation = InputImageRotationValue.fromRawValue(
+        rotationCompensation,
+      );
+    }
+
+    if (rotation == null) return null;
+
+    final format = InputImageFormatValue.fromRawValue(
+      image.format.raw,
+    );
+
+    if (format == null) return null;
+
+    if (Platform.isAndroid && format != InputImageFormat.nv21) {
+      return null;
+    }
+
+    if (Platform.isIOS && format != InputImageFormat.bgra8888) {
+      return null;
+    }
+
+    if (image.planes.length != 1) return null;
+
+    final plane = image.planes.first;
+
+    return InputImage.fromBytes(
+      bytes: plane.bytes,
+      metadata: InputImageMetadata(
+        size: Size(
+          image.width.toDouble(),
+          image.height.toDouble(),
+        ),
+        rotation: rotation,
+        format: format,
+        bytesPerRow: plane.bytesPerRow,
+      ),
+    );
+  }
+
+  Future<void> _switchCamera() async {
+    if (_cameras.length < 2 || _isLoading) return;
+
+    setState(() {
+      _isLoading = true;
+      _bodyDetected = false;
+      _landmarkCount = 0;
+      _detectedPoses = [];
+    });
+
+    _selectedCamera = (_selectedCamera + 1) % _cameras.length;
+    await _startCamera();
+  }
+
+  void _selectExercise(String exercise) {
+    if (exercise == _selectedExercise) return;
+
+    setState(() {
+      _selectedExercise = exercise;
+
+      _formScore = 0;
+      _formFeedback = _initialFeedbackForExercise(exercise);
+
+      _squatFormScore = 0;
+      _squatFeedback = 'GET READY';
+      _squatReps = 0;
+      _isSquattingDown = false;
+      _kneeAngle = 180;
+      _squatStatus = 'STAND STRAIGHT';
+
+      _pushUpReps = 0;
+      _isPushUpDown = false;
+      _elbowAngle = 180;
+      _pushUpStatus = 'READY';
+
+      _bicepCurlReps = 0;
+      _isBicepCurled = false;
+      _bicepStartedExtended = false;
+      _bicepCurlStatus = 'EXTEND YOUR ARMS';
+
+      _lungeReps = 0;
+      _isLungeDown = false;
+      _lungeAngle = 180;
+      _lungeStatus = 'STAND STRAIGHT';
+
+      _shoulderPressReps = 0;
+      _isShoulderPressedUp = false;
+      _shoulderAngle = 0;
+      _shoulderPressStatus = 'READY';
+
+      _plankSeconds = 0;
+      _isPlankHolding = false;
+      _plankAngle = 0;
+      _plankStatus = 'GET INTO PLANK POSITION';
+      _plankStartTime = null;
+    });
+  }
+
+  int get _currentReps {
+    if (_selectedExercise == 'Squats') return _squatReps;
+    if (_selectedExercise == 'Push-ups') return _pushUpReps;
+    if (_selectedExercise == 'Bicep Curls') return _bicepCurlReps;
+    if (_selectedExercise == 'Lunges') return _lungeReps;
+    if (_selectedExercise == 'Shoulder Press') {
+      return _shoulderPressReps;
+    }
+    if (_selectedExercise == 'Plank') return _totalPlankSeconds;
+    return 0;
+  }
+
+  double get _currentAngle {
+    if (_selectedExercise == 'Squats') return _kneeAngle;
+    if (_selectedExercise == 'Push-ups') return _elbowAngle;
+    if (_selectedExercise == 'Bicep Curls') return _elbowAngle;
+    if (_selectedExercise == 'Lunges') return _lungeAngle;
+    if (_selectedExercise == 'Shoulder Press') {
+      return _shoulderAngle;
+    }
+    if (_selectedExercise == 'Plank') return _plankAngle;
+    return 0;
+  }
+
+  String get _currentStatus {
+    if (_selectedExercise == 'Squats') return _squatStatus;
+    if (_selectedExercise == 'Push-ups') return _pushUpStatus;
+    if (_selectedExercise == 'Bicep Curls') return _bicepCurlStatus;
+    if (_selectedExercise == 'Lunges') return _lungeStatus;
+    if (_selectedExercise == 'Shoulder Press') {
+      return _shoulderPressStatus;
+    }
+    if (_selectedExercise == 'Plank') return _plankStatus;
+    return 'TRACKING COMING SOON';
+  }
+
+  String get _angleLabel {
+    if (_selectedExercise == 'Squats') return 'KNEE ANGLE';
+    if (_selectedExercise == 'Push-ups' ||
+        _selectedExercise == 'Bicep Curls') {
+      return 'ELBOW ANGLE';
+    }
+    if (_selectedExercise == 'Lunges') return 'KNEE ANGLE';
+    if (_selectedExercise == 'Shoulder Press') {
+      return 'SHOULDER ANGLE';
+    }
+    if (_selectedExercise == 'Plank') return 'BODY ALIGNMENT';
+    return 'ANGLE';
+  }
+
+  bool get _supportsRepTracking =>
+      _selectedExercise == 'Squats' ||
+          _selectedExercise == 'Push-ups' ||
+          _selectedExercise == 'Bicep Curls' ||
+          _selectedExercise == 'Lunges' ||
+          _selectedExercise == 'Shoulder Press';
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    _poseDetector.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        title: const Text(
+          'AI CAMERA COACH',
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1,
+          ),
+        ),
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: Container(
+                margin: const EdgeInsets.all(16),
+                width: double.infinity,
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: AppColors.divider),
+                ),
+                child: _isLoading
+                    ? const Center(
+                  child: CircularProgressIndicator(
+                    color: AppColors.primary,
+                  ),
+                )
+                    : _error != null
+                    ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.camera_alt_outlined,
+                          color: AppColors.error,
+                          size: 45,
+                        ),
+                        const SizedBox(height: 15),
+                        Text(
+                          _error!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 15),
+                        ElevatedButton(
+                          onPressed: () {
+                            setState(() {
+                              _isLoading = true;
+                              _error = null;
+                            });
+                            _initializeCamera();
+                          },
+                          child: const Text('Try Again'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+                    : controller != null &&
+                    controller.value.isInitialized
+                    ? Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    CameraPreview(controller),
+                    Positioned.fill(
+                      child: CustomPaint(
+                        painter: SkeletonPainter(
+                          poses: _detectedPoses,
+                          imageSize: _imageSize,
+                          mirror: _cameras[_selectedCamera]
+                              .lensDirection ==
+                              CameraLensDirection.front,
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: 16,
+                      child: _buildStatsPanel(),
+                    ),
+                    Positioned(
+                      top: 15,
+                      left: 15,
+                      child: _detectionBadge(),
+                    ),
+                  ],
+                )
+                    : const Center(
+                  child: Text(
+                    'Camera unavailable',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 5, 20, 25),
+              child: Column(
+                children: [
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        'Squats',
+                        'Push-ups',
+                        'Bicep Curls',
+                        'Lunges',
+                        'Shoulder Press',
+                        'Plank',
+                      ].map((exercise) {
+                        final isSelected =
+                            _selectedExercise == exercise;
+
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(exercise),
+                            selected: isSelected,
+                            onSelected: (selected) {
+                              if (selected) {
+                                _selectExercise(exercise);
+                              }
+                            },
+                            selectedColor: AppColors.primary,
+                            backgroundColor: AppColors.surface,
+                            labelStyle: TextStyle(
+                              color: isSelected
+                                  ? AppColors.background
+                                  : AppColors.textPrimary,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
+                            ),
+                            side: BorderSide(
+                              color: isSelected
+                                  ? AppColors.primary
+                                  : AppColors.divider,
+                            ),
+                            showCheckmark: false,
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    _bodyDetected
+                        ? 'BODY DETECTED'
+                        : 'POSITION YOUR FULL BODY IN CAMERA',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: _bodyDetected
+                          ? AppColors.success
+                          : AppColors.textSecondary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.7,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _bodyDetected
+                        ? '$_landmarkCount body landmarks detected'
+                        : 'Stand a little away from your phone.',
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 11,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _isLoading ? null : _switchCamera,
+                      icon: const Icon(
+                        Icons.flip_camera_android_rounded,
+                      ),
+                      label: const Text('SWITCH CAMERA'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: AppColors.background,
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 16,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatsPanel() {
+    final activeScore =
+    _selectedExercise == 'Squats' ? _squatFormScore : _formScore;
+    final activeFeedback =
+    _selectedExercise == 'Squats' ? _squatFeedback : _formFeedback;
+    final clampedProgress = (activeScore.clamp(0, 100)) / 100.0;
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppColors.surface.withValues(alpha: 0.95),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: AppColors.divider),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                _selectedExercise == 'Plank'
+                    ? 'PLANK HOLD TIME'
+                    : '${_selectedExercise.toUpperCase()} REPS',
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 1.2,
+                ),
+              ),
+              Text(
+                _angleLabel,
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 1.2,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Text(
+                _selectedExercise == 'Plank'
+                    ? '$_totalPlankSeconds'
+                    : _supportsRepTracking
+                    ? '$_currentReps'
+                    : '--',
+                style: const TextStyle(
+                  color: AppColors.primary,
+                  fontSize: 42,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              Text(
+                (_supportsRepTracking || _selectedExercise == 'Plank')
+                    ? '${_currentAngle.toStringAsFixed(0)}°'
+                    : '--',
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 28,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceLight,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.divider),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'RULE-BASED FORM SCORE',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 1,
+                      ),
+                    ),
+                    Text(
+                      '$activeScore/100',
+                      style: const TextStyle(
+                        color: AppColors.primary,
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: LinearProgressIndicator(
+                    value: clampedProgress,
+                    minHeight: 8,
+                    backgroundColor: AppColors.divider,
+                    valueColor: const AlwaysStoppedAnimation<Color>(
+                      AppColors.primary,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  activeFeedback,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+              color: AppColors.primary.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              _currentStatus,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.primary,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1.3,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _detectionBadge() {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 12,
+        vertical: 9,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.background.withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.divider),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            height: 8,
+            width: 8,
+            decoration: BoxDecoration(
+              color: _bodyDetected
+                  ? AppColors.success
+                  : AppColors.warning,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            _bodyDetected ? 'BODY TRACKING' : 'SEARCHING',
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SkeletonPainter extends CustomPainter {
+  final List<Pose> poses;
+  final Size imageSize;
+  final bool mirror;
+
+  SkeletonPainter({
+    required this.poses,
+    required this.imageSize,
+    required this.mirror,
+  });
+
+  static const connections = [
+    [PoseLandmarkType.leftShoulder, PoseLandmarkType.rightShoulder],
+    [PoseLandmarkType.leftShoulder, PoseLandmarkType.leftElbow],
+    [PoseLandmarkType.leftElbow, PoseLandmarkType.leftWrist],
+    [PoseLandmarkType.rightShoulder, PoseLandmarkType.rightElbow],
+    [PoseLandmarkType.rightElbow, PoseLandmarkType.rightWrist],
+    [PoseLandmarkType.leftShoulder, PoseLandmarkType.leftHip],
+    [PoseLandmarkType.rightShoulder, PoseLandmarkType.rightHip],
+    [PoseLandmarkType.leftHip, PoseLandmarkType.rightHip],
+    [PoseLandmarkType.leftHip, PoseLandmarkType.leftKnee],
+    [PoseLandmarkType.leftKnee, PoseLandmarkType.leftAnkle],
+    [PoseLandmarkType.rightHip, PoseLandmarkType.rightKnee],
+    [PoseLandmarkType.rightKnee, PoseLandmarkType.rightAnkle],
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (poses.isEmpty || imageSize.isEmpty) return;
+
+    final scaleX = size.width / imageSize.width;
+    final scaleY = size.height / imageSize.height;
+    final scale = scaleX > scaleY ? scaleX : scaleY;
+
+    final offsetX = (size.width - imageSize.width * scale) / 2;
+    final offsetY = (size.height - imageSize.height * scale) / 2;
+
+    Offset position(PoseLandmark landmark) {
+      final x = mirror ? imageSize.width - landmark.x : landmark.x;
+
+      return Offset(
+        x * scale + offsetX,
+        landmark.y * scale + offsetY,
+      );
+    }
+
+    final linePaint = Paint()
+      ..color = AppColors.primary
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+
+    final jointPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.fill;
+
+    final outlinePaint = Paint()
+      ..color = AppColors.primary
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke;
+
+    for (final pose in poses) {
+      for (final connection in connections) {
+        final first = pose.landmarks[connection[0]];
+        final second = pose.landmarks[connection[1]];
+
+        if (first != null &&
+            second != null &&
+            first.likelihood > 0.4 &&
+            second.likelihood > 0.4) {
+          canvas.drawLine(
+            position(first),
+            position(second),
+            linePaint,
+          );
+        }
+      }
+
+      for (final landmark in pose.landmarks.values) {
+        if (landmark.likelihood > 0.4) {
+          final point = position(landmark);
+          canvas.drawCircle(point, 6, jointPaint);
+          canvas.drawCircle(point, 6, outlinePaint);
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant SkeletonPainter oldDelegate) {
+    return oldDelegate.poses != poses ||
+        oldDelegate.imageSize != imageSize ||
+        oldDelegate.mirror != mirror;
+  }
+}

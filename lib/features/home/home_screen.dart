@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../workouts/workouts_screen.dart';
-import '../workouts/workout_history_screen.dart';
 import '../progress/progress_screen.dart';
+import '../ai_coach/ai_coach_screen.dart';
 
 
 class HomeScreen extends StatefulWidget {
@@ -617,6 +617,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 Icons.center_focus_strong_rounded,
                 'AI Coach',
                 false,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const AiCoachScreen(),
+                    ),
+                  );
+                },
               ),
               _navItem(
                 Icons.bar_chart_rounded,
