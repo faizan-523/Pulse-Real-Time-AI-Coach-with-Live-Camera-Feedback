@@ -3,7 +3,7 @@ import '../../core/theme/app_colors.dart';
 import '../workouts/workouts_screen.dart';
 import '../progress/progress_screen.dart';
 import '../ai_coach/ai_coach_screen.dart';
-
+import '../profile/profile_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final List<String> selectedSports;
@@ -147,7 +147,14 @@ class _HomeScreenState extends State<HomeScreen> {
         _headerIcon(Icons.notifications_none_rounded),
         const SizedBox(width: 10),
         GestureDetector(
-          onTap: () => showComingSoon('Profile'),
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const ProfileScreen(),
+              ),
+            );
+          },
           child: Container(
             height: 44,
             width: 44,
@@ -639,7 +646,19 @@ class _HomeScreenState extends State<HomeScreen> {
                   );
                 },
               ),
-              _navItem(Icons.person_outline_rounded, 'Profile', false),
+              _navItem(
+                Icons.person_outline_rounded,
+                'Profile',
+                false,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const ProfileScreen(),
+                    ),
+                  );
+                },
+              ),
             ],
           ),
         ),

@@ -1,5 +1,8 @@
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../core/theme/app_colors.dart';
 import '../home/home_screen.dart';
 
@@ -24,6 +27,7 @@ class TrainingTimeScreen extends StatefulWidget {
 
 class _TrainingTimeScreenState extends State<TrainingTimeScreen> {
   String? selectedTime;
+  bool _isSaving = false;
 
   final List<Map<String, dynamic>> timeOptions = [
     {
@@ -52,6 +56,72 @@ class _TrainingTimeScreenState extends State<TrainingTimeScreen> {
       'icon': Icons.emoji_events_rounded,
     },
   ];
+
+  Future<void> _saveProfile() async {
+    if (selectedTime == null || _isSaving) return;
+
+    final user = FirebaseAuth.instance.currentUser;
+
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please login again to continue.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isSaving = true;
+    });
+
+    try {
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .set({
+        'email': user.email,
+        'selectedSports': widget.selectedSports,
+        'fitnessLevel': widget.fitnessLevel,
+        'selectedGoals': widget.selectedGoals,
+        'trainingExperience': widget.trainingExperience,
+        'trainingTime': selectedTime,
+        'onboardingCompleted': true,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      if (!mounted) return;
+
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (context) => HomeScreen(
+            selectedSports: widget.selectedSports,
+            fitnessLevel: widget.fitnessLevel,
+            selectedGoals: widget.selectedGoals,
+            trainingExperience: widget.trainingExperience,
+            trainingTime: selectedTime!,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Unable to save your profile. Please try again.',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+        });
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -99,7 +169,7 @@ class _TrainingTimeScreenState extends State<TrainingTimeScreen> {
               Expanded(
                 child: ListView.separated(
                   itemCount: timeOptions.length,
-                  separatorBuilder: (_, __) =>
+                  separatorBuilder: (_, _) =>
                   const SizedBox(height: 12),
                   itemBuilder: (context, index) {
                     final option = timeOptions[index];
@@ -107,7 +177,9 @@ class _TrainingTimeScreenState extends State<TrainingTimeScreen> {
                     final isSelected = selectedTime == title;
 
                     return GestureDetector(
-                      onTap: () {
+                      onTap: _isSaving
+                          ? null
+                          : () {
                         setState(() {
                           selectedTime = title;
                         });
@@ -184,23 +256,9 @@ class _TrainingTimeScreenState extends State<TrainingTimeScreen> {
                 width: double.infinity,
                 height: 56,
                 child: ElevatedButton(
-                  onPressed: selectedTime == null
+                  onPressed: selectedTime == null || _isSaving
                       ? null
-                      : () {
-                    Navigator.pushReplacement(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => HomeScreen(
-                          selectedSports: widget.selectedSports,
-                          fitnessLevel: widget.fitnessLevel,
-                          selectedGoals: widget.selectedGoals,
-                          trainingExperience:
-                          widget.trainingExperience,
-                          trainingTime: selectedTime!,
-                        ),
-                      ),
-                    );
-                  },
+                      : _saveProfile,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primary,
                     foregroundColor: AppColors.background,
@@ -209,7 +267,16 @@ class _TrainingTimeScreenState extends State<TrainingTimeScreen> {
                       borderRadius: BorderRadius.circular(16),
                     ),
                   ),
-                  child: const Text(
+                  child: _isSaving
+                      ? const SizedBox(
+                    height: 24,
+                    width: 24,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.background,
+                    ),
+                  )
+                      : const Text(
                     'Continue',
                     style: TextStyle(
                       fontSize: 16,
