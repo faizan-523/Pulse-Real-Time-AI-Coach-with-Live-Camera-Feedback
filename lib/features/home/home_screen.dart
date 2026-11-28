@@ -424,7 +424,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildAiCoachCard() {
     return GestureDetector(
-      onTap: () => showComingSoon('AI Coach'),
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => const AiCoachScreen(),
+          ),
+        );
+      },
       child: Container(
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
