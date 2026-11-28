@@ -1,7 +1,9 @@
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../core/theme/app_colors.dart';
-import '../../data/database_helper.dart';
 
 class WorkoutHistoryScreen extends StatefulWidget {
   const WorkoutHistoryScreen({super.key});
@@ -16,6 +18,19 @@ class _WorkoutHistoryScreenState
   List<Map<String, dynamic>> _workouts = [];
   bool _isLoading = true;
 
+  CollectionReference<Map<String, dynamic>> get _historyRef {
+    final user = FirebaseAuth.instance.currentUser;
+
+    if (user == null) {
+      throw Exception('User is not logged in.');
+    }
+
+    return FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .collection('workout_history');
+  }
+
   @override
   void initState() {
     super.initState();
@@ -24,13 +39,20 @@ class _WorkoutHistoryScreenState
 
   Future<void> _loadHistory() async {
     try {
-      final workouts =
-      await DatabaseHelper.instance.getWorkoutHistory();
+      final snapshot = await _historyRef
+          .orderBy('completed_at', descending: true)
+          .get();
 
       if (!mounted) return;
 
       setState(() {
-        _workouts = workouts;
+        _workouts = snapshot.docs.map((doc) {
+          return {
+            ...doc.data(),
+            'id': doc.id,
+          };
+        }).toList();
+
         _isLoading = false;
       });
     } catch (e) {
@@ -46,21 +68,37 @@ class _WorkoutHistoryScreenState
     }
   }
 
-  Future<void> _deleteWorkout(int id) async {
-    await DatabaseHelper.instance.deleteWorkout(id);
-    await _loadHistory();
+  Future<void> _deleteWorkout(String id) async {
+    try {
+      await _historyRef.doc(id).delete();
+      await _loadHistory();
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Workout deleted successfully'),
-      ),
-    );
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Workout deleted successfully'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not delete workout: $e')),
+      );
+    }
   }
 
-  String _formatDate(String date) {
-    final parsedDate = DateTime.parse(date).toLocal();
+  String _formatDate(dynamic date) {
+    DateTime parsedDate;
+
+    if (date is Timestamp) {
+      parsedDate = date.toDate().toLocal();
+    } else if (date is DateTime) {
+      parsedDate = date.toLocal();
+    } else {
+      parsedDate = DateTime.parse(date.toString()).toLocal();
+    }
 
     final day = parsedDate.day.toString().padLeft(2, '0');
     final month = parsedDate.month.toString().padLeft(2, '0');
@@ -75,7 +113,7 @@ class _WorkoutHistoryScreenState
     return '$day/$month/$year • $displayHour:$minute $period';
   }
 
-  Future<void> _confirmDelete(int id) async {
+  Future<void> _confirmDelete(String id) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -228,7 +266,7 @@ class _WorkoutHistoryScreenState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      workout['exercise_name'] as String,
+                      workout['exercise_name']?.toString() ?? 'Workout',
                       style: const TextStyle(
                         color: AppColors.textPrimary,
                         fontWeight: FontWeight.w800,
@@ -237,9 +275,7 @@ class _WorkoutHistoryScreenState
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      _formatDate(
-                        workout['completed_at'] as String,
-                      ),
+                      _formatDate(workout['completed_at']),
                       style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 10,
@@ -249,9 +285,8 @@ class _WorkoutHistoryScreenState
                 ),
               ),
               IconButton(
-                onPressed: () => _confirmDelete(
-                  workout['id'] as int,
-                ),
+                onPressed: () =>
+                    _confirmDelete(workout['id'].toString()),
                 icon: const Icon(
                   Icons.delete_outline_rounded,
                   color: AppColors.error,

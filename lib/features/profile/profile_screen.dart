@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../../data/preferences_service.dart';
+import '../../services/notification_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../home/home_screen.dart';
 import '../auth/login_screen.dart';
@@ -19,6 +21,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   bool _isLoading = true;
   bool _isSaving = false;
+  bool _notificationsEnabled = true;
+  bool _workoutReminderEnabled = false;
+
+  TimeOfDay _reminderTime = const TimeOfDay(hour: 18, minute: 0);
 
   List<String> _sports = [];
   List<String> _goals = [];
@@ -74,6 +80,123 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void initState() {
     super.initState();
     _loadProfile();
+    _loadNotificationPreference();
+  }
+
+  Future<void> _loadNotificationPreference() async {
+    final preferences = PreferencesService.instance;
+
+    final enabled = preferences.notificationsEnabled;
+    final reminderEnabled = preferences.workoutReminderEnabled;
+
+    final hour = preferences.reminderHour;
+    final minute = preferences.reminderMinute;
+
+    if (mounted) {
+      setState(() {
+        _notificationsEnabled = enabled;
+        _workoutReminderEnabled = reminderEnabled;
+        _reminderTime = TimeOfDay(hour: hour, minute: minute);
+      });
+    }
+
+    if (enabled && reminderEnabled) {
+      await NotificationService.instance.scheduleDailyReminder(
+        hour: hour,
+        minute: minute,
+      );
+    }
+  }
+
+  Future<void> _updateNotifications(bool value) async {
+    await PreferencesService.instance.setNotificationsEnabled(value);
+
+    if (!value) {
+      await NotificationService.instance.cancelReminder();
+    } else if (_workoutReminderEnabled) {
+      await NotificationService.instance.scheduleDailyReminder(
+        hour: _reminderTime.hour,
+        minute: _reminderTime.minute,
+      );
+    }
+
+    if (mounted) {
+      setState(() {
+        _notificationsEnabled = value;
+      });
+
+      _showMessage(
+        value ? 'Notifications enabled.' : 'Notifications disabled.',
+      );
+    }
+  }
+
+  Future<void> _updateWorkoutReminder(bool value) async {
+    if (value && !_notificationsEnabled) {
+      _showMessage('Please enable Notifications first.');
+      return;
+    }
+
+    if (value) {
+      final granted =
+      await NotificationService.instance.requestPermission();
+
+      if (!granted) {
+        if (mounted) {
+          _showMessage('Notification permission was not granted.');
+        }
+        return;
+      }
+
+      await NotificationService.instance.scheduleDailyReminder(
+        hour: _reminderTime.hour,
+        minute: _reminderTime.minute,
+      );
+    } else {
+      await NotificationService.instance.cancelReminder();
+    }
+
+    await PreferencesService.instance.setWorkoutReminderEnabled(value);
+
+    if (mounted) {
+      setState(() {
+        _workoutReminderEnabled = value;
+      });
+
+      _showMessage(
+        value
+            ? 'Daily workout reminder enabled.'
+            : 'Daily workout reminder disabled.',
+      );
+    }
+  }
+
+  Future<void> _selectReminderTime() async {
+    final selectedTime = await showTimePicker(
+      context: context,
+      initialTime: _reminderTime,
+      helpText: 'SELECT WORKOUT REMINDER TIME',
+    );
+
+    if (selectedTime == null) return;
+
+    await PreferencesService.instance.setReminderTime(
+      hour: selectedTime.hour,
+      minute: selectedTime.minute,
+    );
+
+    if (_workoutReminderEnabled && _notificationsEnabled) {
+      await NotificationService.instance.scheduleDailyReminder(
+        hour: selectedTime.hour,
+        minute: selectedTime.minute,
+      );
+    }
+
+    if (mounted) {
+      setState(() {
+        _reminderTime = selectedTime;
+      });
+    }
   }
 
   Future<void> _loadProfile() async {
@@ -102,10 +225,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
           );
 
           _fitnessLevel = data['fitnessLevel'] ?? 'Beginner';
-          _experience =
-              data['trainingExperience'] ?? 'Just Starting';
-          _trainingTime =
-              data['trainingTime'] ?? '10–15 Minutes';
+          _experience = data['trainingExperience'] ?? 'Just Starting';
+          _trainingTime = data['trainingTime'] ?? '10–15 Minutes';
         });
       }
     } catch (e) {
@@ -332,9 +453,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           padding: const EdgeInsets.all(22),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: 600,
-              ),
+              constraints: const BoxConstraints(maxWidth: 600),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -454,6 +573,98 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
 
                   const SizedBox(height: 30),
+
+                  _sectionTitle('App Settings'),
+
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                    child: Column(
+                      children: [
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Notifications',
+                            style: TextStyle(
+                              color: AppColors.textPrimary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: const Text(
+                            'Enable or disable app notifications',
+                            style: TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 12,
+                            ),
+                          ),
+                          value: _notificationsEnabled,
+                          activeTrackColor: AppColors.primary,
+                          onChanged: _updateNotifications,
+                        ),
+
+                        const Divider(
+                          color: AppColors.divider,
+                        ),
+
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Daily Workout Reminder',
+                            style: TextStyle(
+                              color: AppColors.textPrimary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: const Text(
+                            'Get a daily reminder to complete your workout',
+                            style: TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 12,
+                            ),
+                          ),
+                          value: _workoutReminderEnabled,
+                          activeTrackColor: AppColors.primary,
+                          onChanged: _updateWorkoutReminder,
+                        ),
+
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          enabled: _notificationsEnabled &&
+                              _workoutReminderEnabled,
+                          leading: const Icon(
+                            Icons.alarm_rounded,
+                            color: AppColors.primary,
+                          ),
+                          title: const Text(
+                            'Reminder Time',
+                            style: TextStyle(
+                              color: AppColors.textPrimary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: Text(
+                            _reminderTime.format(context),
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                          trailing: const Icon(
+                            Icons.chevron_right_rounded,
+                            color: AppColors.textSecondary,
+                          ),
+                          onTap: _selectReminderTime,
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 20),
 
                   SizedBox(
                     width: double.infinity,

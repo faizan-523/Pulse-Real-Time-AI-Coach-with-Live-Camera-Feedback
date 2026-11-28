@@ -1,6 +1,10 @@
-import 'exercise_detail_screen.dart';
+
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'sport_drills_screen.dart';
 import '../../core/theme/app_colors.dart';
+import 'exercise_detail_screen.dart';
 
 class WorkoutsScreen extends StatefulWidget {
   const WorkoutsScreen({super.key});
@@ -14,6 +18,15 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
 
   String selectedCategory = 'All';
   String searchQuery = '';
+
+  bool _isProfileLoading = true;
+
+  List<String> _selectedSports = [];
+  List<String> _selectedGoals = [];
+
+  String _fitnessLevel = 'Beginner';
+  String _trainingExperience = 'Just Starting';
+  String _trainingTime = '10–15 Minutes';
 
   final List<String> categories = [
     'All',
@@ -33,6 +46,8 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
       'icon': Icons.accessibility_new_rounded,
       'description':
       'Build lower-body strength with controlled squatting movements.',
+      'sports': ['Football', 'Basketball', 'Cricket', 'General Fitness'],
+      'goals': ['Build Strength', 'Build Muscle', 'Athletic Performance'],
     },
     {
       'name': 'Push-Up',
@@ -43,6 +58,16 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
       'icon': Icons.fitness_center_rounded,
       'description':
       'Develop upper-body strength using your own bodyweight.',
+      'sports': [
+        'Football',
+        'Cricket',
+        'Basketball',
+        'Badminton',
+        'Tennis',
+        'Volleyball',
+        'General Fitness',
+      ],
+      'goals': ['Build Strength', 'Build Muscle', 'Athletic Performance'],
     },
     {
       'name': 'Walking Lunges',
@@ -53,6 +78,18 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
       'icon': Icons.directions_walk_rounded,
       'description':
       'Improve leg strength, balance and movement control.',
+      'sports': [
+        'Football',
+        'Basketball',
+        'Badminton',
+        'Tennis',
+        'Volleyball',
+      ],
+      'goals': [
+        'Build Strength',
+        'Improve Flexibility',
+        'Athletic Performance',
+      ],
     },
     {
       'name': 'Plank Hold',
@@ -63,6 +100,20 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
       'icon': Icons.timer_rounded,
       'description':
       'Strengthen your core through a stable isometric hold.',
+      'sports': [
+        'Football',
+        'Cricket',
+        'Basketball',
+        'Badminton',
+        'Tennis',
+        'Volleyball',
+        'General Fitness',
+      ],
+      'goals': [
+        'Build Strength',
+        'Improve Stamina',
+        'Athletic Performance',
+      ],
     },
     {
       'name': 'Shoulder Press',
@@ -73,6 +124,8 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
       'icon': Icons.sports_gymnastics_rounded,
       'description':
       'Build shoulder strength with controlled pressing movements.',
+      'sports': ['Cricket', 'Volleyball', 'Basketball', 'General Fitness'],
+      'goals': ['Build Strength', 'Build Muscle'],
     },
     {
       'name': 'Bicep Curl',
@@ -83,11 +136,142 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
       'icon': Icons.fitness_center_rounded,
       'description':
       'Train your biceps with controlled elbow flexion.',
+      'sports': ['General Fitness', 'Cricket'],
+      'goals': ['Build Strength', 'Build Muscle'],
     },
   ];
 
+  @override
+  void initState() {
+    super.initState();
+    _loadUserPreferences();
+  }
+
+  Future<void> _loadUserPreferences() async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+
+      if (user == null) return;
+
+      final document = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+
+      final data = document.data();
+
+      if (data != null && mounted) {
+        setState(() {
+          _selectedSports = List<String>.from(
+            data['selectedSports'] ?? [],
+          );
+
+          _selectedGoals = List<String>.from(
+            data['selectedGoals'] ?? [],
+          );
+
+          _fitnessLevel = data['fitnessLevel'] ?? 'Beginner';
+          _trainingExperience =
+              data['trainingExperience'] ?? 'Just Starting';
+          _trainingTime = data['trainingTime'] ?? '10–15 Minutes';
+        });
+      }
+    } catch (e) {
+      debugPrint('Profile preferences error: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isProfileLoading = false;
+        });
+      }
+    }
+  }
+
+  int get _levelValue {
+    switch (_fitnessLevel) {
+      case 'Advanced':
+        return 3;
+      case 'Intermediate':
+        return 2;
+      default:
+        return 1;
+    }
+  }
+
+  int get _availableMinutes {
+    switch (_trainingTime) {
+      case '20–30 Minutes':
+        return 30;
+      case '30–45 Minutes':
+        return 45;
+      case '45–60 Minutes':
+        return 60;
+      case '60+ Minutes':
+        return 90;
+      default:
+        return 15;
+    }
+  }
+
+  int _difficultyValue(String difficulty) {
+    switch (difficulty) {
+      case 'Advanced':
+        return 3;
+      case 'Intermediate':
+        return 2;
+      default:
+        return 1;
+    }
+  }
+
+  int _recommendationScore(Map<String, dynamic> exercise) {
+    int score = 0;
+
+    final exerciseSports =
+    List<String>.from(exercise['sports'] ?? []);
+
+    final exerciseGoals =
+    List<String>.from(exercise['goals'] ?? []);
+
+    if (_selectedSports.any(
+          (sport) => exerciseSports.contains(sport),
+    )) {
+      score += 4;
+    }
+
+    if (_selectedGoals.any(
+          (goal) => exerciseGoals.contains(goal),
+    )) {
+      score += 4;
+    }
+
+    final difficulty = _difficultyValue(
+      exercise['difficulty'] as String,
+    );
+
+    if (difficulty <= _levelValue) {
+      score += 2;
+    }
+
+    final duration = int.tryParse(
+      (exercise['duration'] as String).split(' ').first,
+    ) ??
+        10;
+
+    if (duration <= _availableMinutes) {
+      score += 2;
+    }
+
+    if (_trainingExperience == 'Just Starting' &&
+        difficulty == 1) {
+      score += 1;
+    }
+
+    return score;
+  }
+
   List<Map<String, dynamic>> get filteredExercises {
-    return exercises.where((exercise) {
+    final results = exercises.where((exercise) {
       final matchesCategory = selectedCategory == 'All' ||
           exercise['category'] == selectedCategory;
 
@@ -98,6 +282,18 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
 
       return matchesCategory && matchesSearch;
     }).toList();
+
+    results.sort((a, b) {
+      return _recommendationScore(b).compareTo(
+        _recommendationScore(a),
+      );
+    });
+
+    return results;
+  }
+
+  List<Map<String, dynamic>> get recommendedExercises {
+    return filteredExercises.take(3).toList();
   }
 
   @override
@@ -132,7 +328,13 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               ),
             ),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 26, 20, 12),
+              padding: const EdgeInsets.fromLTRB(20, 25, 20, 10),
+              sliver: SliverToBoxAdapter(
+                child: _buildPersonalizedSection(),
+              ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
               sliver: SliverToBoxAdapter(
                 child: _buildResultsHeader(),
               ),
@@ -285,7 +487,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 20),
         scrollDirection: Axis.horizontal,
         itemCount: categories.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 9),
+        separatorBuilder: (_, _) => const SizedBox(width: 9),
         itemBuilder: (context, index) {
           final category = categories[index];
           final isSelected = selectedCategory == category;
@@ -324,6 +526,212 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildPersonalizedSection() {
+    if (_isProfileLoading) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(20),
+          child: CircularProgressIndicator(
+            color: AppColors.primary,
+          ),
+        ),
+      );
+    }
+
+    final recommendations = recommendedExercises;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(
+              Icons.auto_awesome_rounded,
+              color: AppColors.primary,
+              size: 19,
+            ),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'PERSONALIZED FOR YOU',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: AppColors.primary.withValues(alpha: 0.35),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _selectedSports.isEmpty
+                    ? 'Your training profile'
+                    : _selectedSports.join(' • '),
+                style: const TextStyle(
+                  color: AppColors.primary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 9),
+              _profileInfoRow(
+                Icons.flag_rounded,
+                _selectedGoals.isEmpty
+                    ? 'Set your fitness goals'
+                    : _selectedGoals.join(', '),
+              ),
+              const SizedBox(height: 7),
+              _profileInfoRow(
+                Icons.trending_up_rounded,
+                '$_fitnessLevel • $_trainingTime daily',
+              ),
+              const SizedBox(height: 15),
+              const Text(
+                'Recommended exercises',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (recommendations.isEmpty)
+                const Text(
+                  'No matching exercises found.',
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                )
+              else
+                ...recommendations.map(
+                      (exercise) => Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _buildRecommendationTile(exercise),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const SportDrillsScreen(),
+                ),
+              );
+            },
+            icon: const Icon(Icons.sports_rounded),
+            label: const Text('Explore Sport-Specific Drills'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.primary,
+              side: const BorderSide(color: AppColors.primary),
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _profileInfoRow(IconData icon, String value) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(
+          icon,
+          size: 15,
+          color: AppColors.textSecondary,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            value,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 11,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRecommendationTile(
+      Map<String, dynamic> exercise,
+      ) {
+    return GestureDetector(
+      onTap: () => _showExerciseDetails(exercise),
+      child: Container(
+        padding: const EdgeInsets.all(11),
+        decoration: BoxDecoration(
+          color: AppColors.background,
+          borderRadius: BorderRadius.circular(13),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              exercise['icon'] as IconData,
+              color: AppColors.primary,
+              size: 23,
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    exercise['name'] as String,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${exercise['difficulty']} • ${exercise['duration']}',
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 10,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(
+              Icons.arrow_forward_ios_rounded,
+              color: AppColors.textSecondary,
+              size: 13,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -401,7 +809,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                   ),
                   const SizedBox(height: 7),
                   Text(
-                    '${exercise['difficulty']}  •  ${exercise['duration']}',
+                    '${exercise['difficulty']} • ${exercise['duration']}',
                     style: const TextStyle(
                       color: AppColors.textSecondary,
                       fontSize: 10,
@@ -471,33 +879,6 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
         builder: (context) => ExerciseDetailScreen(
           exercise: exercise,
         ),
-      ),
-    );
-  }
-
-  Widget _detailRow(String title, String value) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 13),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              title,
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 12,
-              ),
-            ),
-          ),
-          Text(
-            value,
-            style: const TextStyle(
-              color: AppColors.textPrimary,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
       ),
     );
   }

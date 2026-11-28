@@ -1,8 +1,12 @@
+
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../core/theme/app_colors.dart';
 import 'workout_summary_screen.dart';
-import '../../data/database_helper.dart';
 
 class WorkoutSessionScreen extends StatefulWidget {
   final Map<String, dynamic> exercise;
@@ -22,11 +26,13 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> {
   int _seconds = 0;
   int _reps = 0;
   bool _isPaused = false;
-  bool _isCompleted = false;
+  bool _isSaving = false;
 
   void _startTimer() {
+    _timer?.cancel();
+
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted || _isPaused || _isCompleted) return;
+      if (!mounted || _isPaused || _isSaving) return;
 
       setState(() {
         _seconds++;
@@ -53,14 +59,34 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> {
   }
 
   Future<void> _endWorkout() async {
+    if (_isSaving) return;
+
+    final user = FirebaseAuth.instance.currentUser;
+
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please login to save your workout.')),
+      );
+      return;
+    }
+
+    setState(() {
+      _isSaving = true;
+    });
+
     _timer?.cancel();
 
     try {
-      await DatabaseHelper.instance.saveWorkout(
-        exerciseName: widget.exercise['name'] as String,
-        duration: _formattedTime,
-        reps: _reps,
-      );
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .collection('workout_history')
+          .add({
+        'exercise_name': widget.exercise['name'] as String,
+        'duration': _formattedTime,
+        'reps': _reps,
+        'completed_at': FieldValue.serverTimestamp(),
+      });
 
       if (!mounted) return;
 
@@ -76,6 +102,12 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> {
       );
     } catch (e) {
       if (!mounted) return;
+
+      setState(() {
+        _isSaving = false;
+      });
+
+      _startTimer();
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Could not save workout: $e')),
@@ -105,7 +137,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> {
         title: const Text('WORKOUT SESSION'),
         leading: IconButton(
           icon: const Icon(Icons.close_rounded),
-          onPressed: _endWorkout,
+          onPressed: _isSaving ? null : _endWorkout,
         ),
       ),
       body: SafeArea(
@@ -249,7 +281,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> {
                 width: double.infinity,
                 height: 55,
                 child: ElevatedButton.icon(
-                  onPressed: _togglePause,
+                  onPressed: _isSaving ? null : _togglePause,
                   icon: Icon(
                     _isPaused
                         ? Icons.play_arrow_rounded
@@ -274,7 +306,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> {
                 width: double.infinity,
                 height: 52,
                 child: OutlinedButton(
-                  onPressed: _endWorkout,
+                  onPressed: _isSaving ? null : _endWorkout,
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppColors.error,
                     side: const BorderSide(color: AppColors.error),
@@ -282,7 +314,15 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> {
                       borderRadius: BorderRadius.circular(15),
                     ),
                   ),
-                  child: const Text('END WORKOUT'),
+                  child: _isSaving
+                      ? const SizedBox(
+                    height: 22,
+                    width: 22,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                    ),
+                  )
+                      : const Text('END WORKOUT'),
                 ),
               ),
             ],
@@ -331,7 +371,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> {
     return SizedBox(
       height: 55,
       child: ElevatedButton(
-        onPressed: onTap,
+        onPressed: _isSaving ? null : onTap,
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.surfaceLight,
           foregroundColor: AppColors.primary,

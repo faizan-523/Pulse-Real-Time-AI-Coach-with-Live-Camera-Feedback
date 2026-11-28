@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../core/theme/app_colors.dart';
-import '../../data/database_helper.dart';
 import '../workouts/workout_history_screen.dart';
 
 class ProgressScreen extends StatefulWidget {
@@ -22,8 +24,25 @@ class _ProgressScreenState extends State<ProgressScreen> {
 
   Future<void> _loadProgress() async {
     try {
-      final data =
-      await DatabaseHelper.instance.getWorkoutHistory();
+      final user = FirebaseAuth.instance.currentUser;
+
+      if (user == null) {
+        throw Exception('User is not logged in.');
+      }
+
+      final snapshot = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .collection('workout_history')
+          .orderBy('completed_at', descending: true)
+          .get();
+
+      final data = snapshot.docs.map((doc) {
+        return {
+          ...doc.data(),
+          'id': doc.id,
+        };
+      }).toList();
 
       if (!mounted) return;
 
@@ -47,14 +66,14 @@ class _ProgressScreenState extends State<ProgressScreen> {
   int get _totalReps {
     return _workouts.fold<int>(
       0,
-          (total, workout) =>
-      total + (workout['reps'] as int),
+          (total, workout) => total + ((workout['reps'] as num?)?.toInt() ?? 0),
     );
   }
 
   int get _totalSeconds {
     return _workouts.fold<int>(0, (total, workout) {
-      final parts = (workout['duration'] as String).split(':');
+      final duration = workout['duration']?.toString() ?? '';
+      final parts = duration.split(':');
 
       if (parts.length != 2) return total;
 
@@ -79,7 +98,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
     final counts = <String, int>{};
 
     for (final workout in _workouts) {
-      final name = workout['exercise_name'] as String;
+      final name = workout['exercise_name']?.toString() ?? 'Unknown';
       counts[name] = (counts[name] ?? 0) + 1;
     }
 
@@ -87,6 +106,22 @@ class _ProgressScreenState extends State<ProgressScreen> {
       ..sort((a, b) => b.value.compareTo(a.value));
 
     return sorted.first.key;
+  }
+
+  DateTime? _getWorkoutDate(dynamic value) {
+    if (value is Timestamp) {
+      return value.toDate().toLocal();
+    }
+
+    if (value is DateTime) {
+      return value.toLocal();
+    }
+
+    if (value is String) {
+      return DateTime.tryParse(value)?.toLocal();
+    }
+
+    return null;
   }
 
   Map<String, int> get _weeklyActivity {
@@ -104,9 +139,9 @@ class _ProgressScreenState extends State<ProgressScreen> {
     };
 
     for (final workout in _workouts) {
-      final date = DateTime.parse(
-        workout['completed_at'] as String,
-      ).toLocal();
+      final date = _getWorkoutDate(workout['completed_at']);
+
+      if (date == null) continue;
 
       final workoutDay = DateTime(
         date.year,
@@ -227,6 +262,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
 
         _sectionTitle('TOP EXERCISE'),
         const SizedBox(height: 15),
+
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
@@ -288,7 +324,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                   MaterialPageRoute(
                     builder: (context) => const WorkoutHistoryScreen(),
                   ),
-                );
+                ).then((_) => _loadProgress());
               },
               child: const Text(
                 'View All',
@@ -314,10 +350,10 @@ class _ProgressScreenState extends State<ProgressScreen> {
   Widget _buildWeeklyChart() {
     final activity = _weeklyActivity;
     final values = activity.values.toList();
+
     final maxValue = values.fold<int>(
       0,
-          (maximum, value) =>
-      value > maximum ? value : maximum,
+          (maximum, value) => value > maximum ? value : maximum,
     );
 
     return Container(
@@ -451,7 +487,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              workout['exercise_name'] as String,
+              workout['exercise_name']?.toString() ?? 'Unknown Exercise',
               style: const TextStyle(
                 color: AppColors.textPrimary,
                 fontWeight: FontWeight.w700,
@@ -459,7 +495,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
             ),
           ),
           Text(
-            '${workout['duration']} • ${workout['reps']} reps',
+            '${workout['duration'] ?? '00:00'} • ${workout['reps'] ?? 0} reps',
             style: const TextStyle(
               color: AppColors.textSecondary,
               fontSize: 10,

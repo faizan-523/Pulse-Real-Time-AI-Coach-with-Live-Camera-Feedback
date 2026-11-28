@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
-
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -82,6 +83,14 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
   DateTime? _plankStartTime;
 
   String _selectedExercise = 'Squats';
+
+  DateTime _sessionStartTime = DateTime.now();
+
+  int _formScoreTotal = 0;
+  int _formScoreSamples = 0;
+
+  bool _isSaving = false;
+  bool _hasSavedSession = false;
 
   int get _totalPlankSeconds {
     if (_isPlankHolding && _plankStartTime != null) {
@@ -482,6 +491,11 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
           image.width.toDouble(),
         );
 
+        _sessionStartTime = DateTime.now();
+        _formScoreTotal = 0;
+        _formScoreSamples = 0;
+        _hasSavedSession = false;
+
         if (_selectedExercise == 'Squats') {
           if (!detected || kneeAngle == null) {
             _handleMissingJointData();
@@ -633,6 +647,10 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
             }
           }
         }
+        if (detected && _formScore > 0) {
+          _formScoreTotal += _formScore;
+          _formScoreSamples++;
+        }
       });
     } catch (e) {
       debugPrint('Pose detection error: $e');
@@ -715,6 +733,98 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
         bytesPerRow: plane.bytesPerRow,
       ),
     );
+  }
+
+  Future<void> _saveWorkout() async {
+    if (_isSaving || _hasSavedSession) return;
+
+    if (_currentReps <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Complete at least one rep or hold first.'),
+        ),
+      );
+      return;
+    }
+
+    final user = FirebaseAuth.instance.currentUser;
+
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please login before saving your workout.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isSaving = true;
+    });
+
+    try {
+      _commitAndFreezePlankTimer();
+
+      final durationSeconds =
+          DateTime.now().difference(_sessionStartTime).inSeconds;
+
+      final minutes = durationSeconds ~/ 60;
+      final seconds = durationSeconds % 60;
+
+      final formattedDuration =
+          '$minutes:${seconds.toString().padLeft(2, '0')}';
+
+      final averageFormScore = _formScoreSamples > 0
+          ? (_formScoreTotal / _formScoreSamples).round()
+          : 0;
+
+      final isPlank = _selectedExercise == 'Plank';
+
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .collection('workout_history')
+          .add({
+        'exercise_name': _selectedExercise,
+        'duration': formattedDuration,
+        'duration_seconds': durationSeconds,
+        'reps': isPlank ? 0 : _currentReps,
+        'hold_seconds': isPlank ? _currentReps : 0,
+        'form_score': averageFormScore,
+        'average_form_score': averageFormScore,
+        'form_feedback': _formFeedback,
+        'completed_at': FieldValue.serverTimestamp(),
+        'source': 'ai_camera_coach',
+      });
+
+      if (!mounted) return;
+
+      setState(() {
+        _hasSavedSession = true;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Workout saved successfully!'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to save workout: $e'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+        });
+      }
+    }
   }
 
   Future<void> _switchCamera() async {
@@ -1034,6 +1144,47 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.primary,
                         foregroundColor: AppColors.background,
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 16,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _isSaving || _hasSavedSession
+                          ? null
+                          : _saveWorkout,
+                      icon: _isSaving
+                          ? const SizedBox(
+                        height: 18,
+                        width: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                        ),
+                      )
+                          : Icon(
+                        _hasSavedSession
+                            ? Icons.check_circle
+                            : Icons.save_rounded,
+                      ),
+                      label: Text(
+                        _isSaving
+                            ? 'SAVING WORKOUT...'
+                            : _hasSavedSession
+                            ? 'WORKOUT SAVED'
+                            : 'SAVE WORKOUT',
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.success,
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: AppColors.surfaceLight,
                         padding: const EdgeInsets.symmetric(
                           vertical: 16,
                         ),
