@@ -128,39 +128,84 @@ class _ProgressScreenState extends State<ProgressScreen> {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
 
-    final activity = <String, int>{
-      'M': 0,
-      'T': 0,
-      'W': 0,
-      'T ': 0,
-      'F': 0,
-      'S': 0,
-      'S ': 0,
-    };
+    const weekdays = [
+      'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun',
+    ];
+
+    final activity = <String, int>{};
+
+    for (int i = 6; i >= 0; i--) {
+      final date = today.subtract(Duration(days: i));
+      activity[weekdays[date.weekday - 1]] = 0;
+    }
+
+    final keys = activity.keys.toList();
 
     for (final workout in _workouts) {
       final date = _getWorkoutDate(workout['completed_at']);
-
       if (date == null) continue;
 
-      final workoutDay = DateTime(
-        date.year,
-        date.month,
-        date.day,
-      );
-
+      final workoutDay = DateTime(date.year, date.month, date.day);
       final difference = today.difference(workoutDay).inDays;
 
-      if (difference < 0 || difference > 6) continue;
-
-      final weekday = date.weekday;
-      final keys = activity.keys.toList();
-
-      activity[keys[weekday - 1]] =
-          (activity[keys[weekday - 1]] ?? 0) + 1;
+      if (difference >= 0 && difference <= 6) {
+        final key = keys[6 - difference];
+        activity[key] = (activity[key] ?? 0) + 1;
+      }
     }
 
     return activity;
+  }
+  int get _weeklyWorkoutCount {
+    return _weeklyActivity.values.fold(
+      0,
+          (total, workoutCount) => total + workoutCount,
+    );
+  }
+
+  int get _currentStreak {
+    final workoutDates = <String>{};
+
+    for (final workout in _workouts) {
+      final date = _getWorkoutDate(workout['completed_at']);
+      if (date == null) continue;
+
+      workoutDates.add(
+        '${date.year}-${date.month}-${date.day}',
+      );
+    }
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    var checkDate = workoutDates.contains(
+      '${today.year}-${today.month}-${today.day}',
+    ) ? today : today.subtract(const Duration(days: 1));
+
+    int streak = 0;
+
+    while (workoutDates.contains(
+      '${checkDate.year}-${checkDate.month}-${checkDate.day}',
+    )) {
+      streak++;
+      checkDate = checkDate.subtract(const Duration(days: 1));
+    }
+
+    return streak;
+  }
+
+  List<MapEntry<String, int>> get _topExercises {
+    final counts = <String, int>{};
+
+    for (final workout in _workouts) {
+      final name = workout['exercise_name']?.toString() ?? 'Unknown';
+      counts[name] = (counts[name] ?? 0) + 1;
+    }
+
+    final sorted = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    return sorted.take(3).toList();
   }
 
   @override
@@ -227,7 +272,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
           physics: const NeverScrollableScrollPhysics(),
           crossAxisSpacing: 13,
           mainAxisSpacing: 13,
-          childAspectRatio: 1.35,
+          childAspectRatio: 1.2,
           children: [
             _statCard(
               Icons.fitness_center_rounded,
@@ -248,6 +293,16 @@ class _ProgressScreenState extends State<ProgressScreen> {
               Icons.local_fire_department_rounded,
               'ACTIVE DAYS',
               '${_weeklyActivity.values.where((v) => v > 0).length}',
+            ),
+            _statCard(
+              Icons.calendar_view_week_rounded,
+              'THIS WEEK',
+              '$_weeklyWorkoutCount',
+            ),
+            _statCard(
+              Icons.local_fire_department_rounded,
+              'CURRENT STREAK',
+              '$_currentStreak Days',
             ),
           ],
         ),
@@ -312,6 +367,58 @@ class _ProgressScreenState extends State<ProgressScreen> {
             ],
           ),
         ),
+
+        const SizedBox(height: 28),
+
+        _sectionTitle('TOP 3 EXERCISES'),
+        const SizedBox(height: 15),
+
+        ..._topExercises.asMap().entries.map((entry) {
+          final index = entry.key;
+          final exercise = entry.value;
+
+          return Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.divider),
+            ),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor: AppColors.primary.withValues(alpha: 0.12),
+                  child: Text(
+                    '${index + 1}',
+                    style: const TextStyle(
+                      color: AppColors.primary,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    exercise.key,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Text(
+                  '${exercise.value} workouts',
+                  style: const TextStyle(
+                    color: AppColors.primary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
 
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,

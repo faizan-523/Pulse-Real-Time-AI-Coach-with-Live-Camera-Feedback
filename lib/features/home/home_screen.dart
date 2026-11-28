@@ -4,6 +4,7 @@ import '../workouts/workouts_screen.dart';
 import '../progress/progress_screen.dart';
 import '../ai_coach/ai_coach_screen.dart';
 import '../profile/profile_screen.dart';
+import '../workouts/daily_plan/daily_workout_plan_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final List<String> selectedSports;
@@ -331,6 +332,31 @@ class _HomeScreenState extends State<HomeScreen> {
                   Icon(Icons.arrow_forward_rounded, size: 19),
                 ],
               ),
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: Icon(
+                Icons.calendar_month_rounded,
+                color: AppColors.primary,
+                size: 30,
+              ),
+              title: const Text(
+                'Daily Workout Plan',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: const Text(
+                'Your personalized workout plan for today',
+              ),
+              trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 18),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const DailyWorkoutPlanScreen(),
+                  ),
+                );
+              },
             ),
           ),
         ],
