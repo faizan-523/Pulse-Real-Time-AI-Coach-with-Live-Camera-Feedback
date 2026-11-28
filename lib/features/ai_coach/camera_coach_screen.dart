@@ -491,11 +491,6 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
           image.width.toDouble(),
         );
 
-        _sessionStartTime = DateTime.now();
-        _formScoreTotal = 0;
-        _formScoreSamples = 0;
-        _hasSavedSession = false;
-
         if (_selectedExercise == 'Squats') {
           if (!detected || kneeAngle == null) {
             _handleMissingJointData();
@@ -846,6 +841,11 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
 
     setState(() {
       _selectedExercise = exercise;
+
+      _sessionStartTime = DateTime.now();
+      _formScoreTotal = 0;
+      _formScoreSamples = 0;
+      _hasSavedSession = false;
 
       _formScore = 0;
       _formFeedback = _initialFeedbackForExercise(exercise);
