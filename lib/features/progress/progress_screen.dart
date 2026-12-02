@@ -208,6 +208,53 @@ class _ProgressScreenState extends State<ProgressScreen> {
     return sorted.take(3).toList();
   }
 
+  List<Map<String, dynamic>> get _achievements {
+    final totalWorkouts = _workouts.length;
+
+    return [
+      {
+        'title': 'First Workout',
+        'description': 'Complete your first workout',
+        'icon': Icons.flag_rounded,
+        'unlocked': totalWorkouts >= 1,
+        'progress': totalWorkouts,
+        'target': 1,
+      },
+      {
+        'title': 'Getting Started',
+        'description': 'Complete 5 workouts',
+        'icon': Icons.fitness_center_rounded,
+        'unlocked': totalWorkouts >= 5,
+        'progress': totalWorkouts,
+        'target': 5,
+      },
+      {
+        'title': 'Training Pro',
+        'description': 'Complete 10 workouts',
+        'icon': Icons.workspace_premium_rounded,
+        'unlocked': totalWorkouts >= 10,
+        'progress': totalWorkouts,
+        'target': 10,
+      },
+      {
+        'title': 'Rep Crusher',
+        'description': 'Complete 100 total reps',
+        'icon': Icons.repeat_rounded,
+        'unlocked': _totalReps >= 100,
+        'progress': _totalReps,
+        'target': 100,
+      },
+      {
+        'title': '7-Day Streak',
+        'description': 'Train for 7 consecutive days',
+        'icon': Icons.local_fire_department_rounded,
+        'unlocked': _currentStreak >= 7,
+        'progress': _currentStreak,
+        'target': 7,
+      },
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -309,9 +356,25 @@ class _ProgressScreenState extends State<ProgressScreen> {
 
         const SizedBox(height: 28),
 
+        _sectionTitle('ACHIEVEMENTS'),
+        const SizedBox(height: 15),
+
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 12,
+          childAspectRatio: 1.05,
+          children: _achievements.map(_achievementCard).toList(),
+        ),
+
+        const SizedBox(height: 28),
+
         _sectionTitle('WEEKLY ACTIVITY'),
         const SizedBox(height: 15),
         _buildWeeklyChart(),
+
 
         const SizedBox(height: 28),
 
@@ -451,6 +514,80 @@ class _ProgressScreenState extends State<ProgressScreen> {
 
         const SizedBox(height: 25),
       ],
+    );
+  }
+
+
+  Widget _achievementCard(Map<String, dynamic> achievement) {
+    final unlocked = achievement['unlocked'] as bool;
+    final progress = achievement['progress'] as int;
+    final target = achievement['target'] as int;
+    final progressValue = (progress / target).clamp(0.0, 1.0).toDouble();
+
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: unlocked
+              ? AppColors.primary.withValues(alpha: 0.6)
+              : AppColors.divider,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            achievement['icon'] as IconData,
+            size: 27,
+            color: unlocked ? AppColors.primary : AppColors.textSecondary,
+          ),
+          const Spacer(),
+          Text(
+            achievement['title'] as String,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            achievement['description'] as String,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 10,
+              height: 1.3,
+            ),
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(5),
+            child: LinearProgressIndicator(
+              value: progressValue,
+              minHeight: 5,
+              backgroundColor: AppColors.surfaceLight,
+              valueColor: AlwaysStoppedAnimation<Color>(
+                unlocked ? AppColors.primary : AppColors.textSecondary,
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            unlocked ? 'UNLOCKED' : '$progress / $target',
+            style: TextStyle(
+              color: unlocked ? AppColors.primary : AppColors.textSecondary,
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
