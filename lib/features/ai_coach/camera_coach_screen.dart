@@ -6,7 +6,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
-
+import 'package:flutter_tts/flutter_tts.dart';
 import '../../core/theme/app_colors.dart';
 
 class CameraCoachScreen extends StatefulWidget {
@@ -18,6 +18,13 @@ class CameraCoachScreen extends StatefulWidget {
 
 class _CameraCoachScreenState extends State<CameraCoachScreen> {
   CameraController? _controller;
+  final FlutterTts _flutterTts = FlutterTts();
+
+  bool _voiceCoachingEnabled = true;
+  bool _voiceReady = false;
+
+  String? _lastVoiceMessage;
+  DateTime? _lastVoiceTime;
 
   final PoseDetector _poseDetector = PoseDetector(
     options: PoseDetectorOptions(
@@ -105,6 +112,43 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
   void initState() {
     super.initState();
     _initializeCamera();
+    _initializeVoiceCoach();
+  }
+
+  Future<void> _initializeVoiceCoach() async {
+    try {
+      await _flutterTts.setLanguage('en-US');
+      await _flutterTts.setSpeechRate(0.48);
+      await _flutterTts.setPitch(1.0);
+      await _flutterTts.setVolume(1.0);
+      await _flutterTts.awaitSpeakCompletion(false);
+
+      _voiceReady = true;
+    } catch (e) {
+      debugPrint('Voice Coach initialization error: $e');
+    }
+  }
+
+  Future<void> _speakCoach(String message) async {
+    if (!_voiceCoachingEnabled || !_voiceReady) return;
+
+    final now = DateTime.now();
+
+    if (_lastVoiceMessage == message &&
+        _lastVoiceTime != null &&
+        now.difference(_lastVoiceTime!).inSeconds < 2) {
+      return;
+    }
+
+    _lastVoiceMessage = message;
+    _lastVoiceTime = now;
+
+    try {
+      await _flutterTts.stop();
+      await _flutterTts.speak(message);
+    } catch (e) {
+      debugPrint('Voice Coach error: $e');
+    }
   }
 
   Future<void> _initializeCamera() async {
@@ -506,10 +550,12 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
             if (kneeAngle < 100 && !_isSquattingDown) {
               _isSquattingDown = true;
               _squatStatus = 'GOING DOWN';
+              _speakCoach('Lower into the squat');
             } else if (kneeAngle > 160 && _isSquattingDown) {
               _squatReps++;
               _isSquattingDown = false;
               _squatStatus = 'REP COMPLETED';
+              _speakCoach('Rep completed. Stand tall.');
             } else if (!_isSquattingDown) {
               _squatStatus = 'STAND STRAIGHT';
             }
@@ -527,10 +573,12 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
             if (elbowAngle < 90 && !_isPushUpDown) {
               _isPushUpDown = true;
               _pushUpStatus = 'GOING DOWN';
+              _speakCoach('Lower your chest');
             } else if (elbowAngle > 160 && _isPushUpDown) {
               _pushUpReps++;
               _isPushUpDown = false;
               _pushUpStatus = 'REP COMPLETED';
+              _speakCoach('Push up. Rep completed.');
             } else if (_isPushUpDown) {
               _pushUpStatus = 'PUSHING UP';
             } else {
@@ -559,11 +607,13 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
                 !_isBicepCurled) {
               _isBicepCurled = true;
               _bicepCurlStatus = 'CONTRACTED';
+              _speakCoach('Squeeze your biceps');
             } else if (_isBicepCurled && elbowAngle > 150) {
               _bicepCurlReps++;
               _isBicepCurled = false;
               _bicepStartedExtended = true;
               _bicepCurlStatus = 'REP COMPLETED';
+              _speakCoach('Rep completed. Lower slowly.');
             } else if (_isBicepCurled) {
               _bicepCurlStatus = 'LOWER SLOWLY';
             } else if (!_bicepStartedExtended) {
@@ -583,10 +633,12 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
             if (lungeAngle < 110 && !_isLungeDown) {
               _isLungeDown = true;
               _lungeStatus = 'LOWER POSITION';
+              _speakCoach('Lower into the lunge');
             } else if (lungeAngle > 155 && _isLungeDown) {
               _lungeReps++;
               _isLungeDown = false;
               _lungeStatus = 'REP COMPLETED';
+              _speakCoach('Rep completed. Stand tall.');
             } else if (_isLungeDown) {
               _lungeStatus = 'PUSH BACK UP';
             } else {
@@ -608,11 +660,13 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
                 !_isShoulderPressedUp) {
               _isShoulderPressedUp = true;
               _shoulderPressStatus = 'ARMS UP';
+              _speakCoach('Press overhead');
             } else if (shoulderPressAngle < 100 &&
                 _isShoulderPressedUp) {
               _shoulderPressReps++;
               _isShoulderPressedUp = false;
               _shoulderPressStatus = 'REP COMPLETED';
+              _speakCoach('Rep completed. Lower your arms.');
             } else if (_isShoulderPressedUp) {
               _shoulderPressStatus = 'LOWER ARMS';
             } else {
@@ -633,11 +687,16 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
               if (!_isPlankHolding) {
                 _isPlankHolding = true;
                 _plankStartTime = DateTime.now();
+                _speakCoach('Good plank position. Keep holding.');
               }
 
               _plankStatus = 'GREAT FORM - HOLD';
             } else {
+              final wasHolding = _isPlankHolding;
               _commitAndFreezePlankTimer();
+              if (wasHolding) {
+                _speakCoach('Your plank form needs adjustment. Align your body.');
+              }
               _plankStatus = 'FORM INVALID - TIMER PAUSED';
             }
           }
@@ -890,6 +949,10 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
       _plankStatus = 'GET INTO PLANK POSITION';
       _plankStartTime = null;
     });
+
+    _lastVoiceMessage = null;
+    _lastVoiceTime = null;
+    _speakCoach('$exercise selected. ${_initialFeedbackForExercise(exercise)}');
   }
 
   int get _currentReps {
@@ -951,6 +1014,7 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
 
   @override
   void dispose() {
+    _flutterTts.stop();
     _controller?.dispose();
     _poseDetector.close();
     super.dispose();
@@ -1137,6 +1201,62 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
                     style: const TextStyle(
                       color: AppColors.textSecondary,
                       fontSize: 11,
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.divider),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.record_voice_over_rounded,
+                          color: AppColors.primary,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'VOICE COACHING',
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              Text(
+                                _voiceCoachingEnabled ? 'Enabled' : 'Disabled',
+                                style: const TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: _voiceCoachingEnabled,
+                          activeColor: AppColors.primary,
+                          onChanged: (value) async {
+                            setState(() {
+                              _voiceCoachingEnabled = value;
+                            });
+                            if (value) {
+                              _speakCoach('Voice coaching enabled');
+                            } else {
+                              await _flutterTts.stop();
+                            }
+                          },
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 20),
