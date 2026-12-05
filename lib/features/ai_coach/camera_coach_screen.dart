@@ -96,6 +96,16 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
   int _formScoreTotal = 0;
   int _formScoreSamples = 0;
 
+  // Heuristic fatigue tracking: rep tempo + recent form-score trend.
+  String _fatigueLevel = 'NORMAL';
+  String _fatigueMessage = 'Performance looks steady. Keep your pace.';
+  final List<double> _baselineRepIntervals = [];
+  final List<double> _recentRepIntervals = [];
+  final List<int> _initialFormScores = [];
+  final List<int> _recentFormScores = [];
+  DateTime? _lastRepCompletedAt;
+  DateTime? _lastFatigueSampleAt;
+
   bool _isSaving = false;
   bool _hasSavedSession = false;
 
@@ -487,6 +497,108 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
     }
   }
 
+  void _recordRepCompletion() {
+    final now = DateTime.now();
+    if (_lastRepCompletedAt != null) {
+      final interval = now.difference(_lastRepCompletedAt!).inMilliseconds / 1000;
+      if (interval > 0.25 && interval < 120) {
+        if (_baselineRepIntervals.length < 3) {
+          _baselineRepIntervals.add(interval);
+        }
+        _recentRepIntervals.add(interval);
+        if (_recentRepIntervals.length > 3) {
+          _recentRepIntervals.removeAt(0);
+        }
+      }
+    }
+    _lastRepCompletedAt = now;
+  }
+
+  void _updateFatigueAssessment() {
+    final now = DateTime.now();
+
+    // Sample form once per second rather than on every camera frame.
+    if (_lastFatigueSampleAt == null ||
+        now.difference(_lastFatigueSampleAt!).inSeconds >= 1) {
+      _lastFatigueSampleAt = now;
+      if (_formScore > 0) {
+        if (_initialFormScores.length < 5) {
+          _initialFormScores.add(_formScore);
+        }
+        _recentFormScores.add(_formScore);
+        if (_recentFormScores.length > 5) {
+          _recentFormScores.removeAt(0);
+        }
+      }
+    }
+
+    double average(List<num> values) {
+      if (values.isEmpty) return 0;
+      return values.reduce((a, b) => a + b) / values.length;
+    }
+
+    final baselineTempo = average(_baselineRepIntervals);
+    final recentTempo = average(_recentRepIntervals);
+    final tempoRatio = baselineTempo > 0 && recentTempo > 0
+        ? recentTempo / baselineTempo
+        : 1.0;
+
+    final initialForm = average(_initialFormScores);
+    final recentForm = average(_recentFormScores);
+    final formDrop = initialForm > 0 && recentForm > 0
+        ? initialForm - recentForm
+        : 0.0;
+
+    final hasTempoData =
+        _baselineRepIntervals.length >= 3 && _recentRepIntervals.length >= 3;
+    final highFatigue = (hasTempoData && tempoRatio >= 1.8) ||
+        (_recentFormScores.length >= 3 &&
+            (formDrop >= 35 || recentForm < 55));
+    final moderateFatigue = (hasTempoData && tempoRatio >= 1.5) ||
+        (_initialFormScores.length >= 5 &&
+            _recentFormScores.length >= 3 &&
+            formDrop >= 20);
+
+    String nextLevel = 'NORMAL';
+    String nextMessage = 'Performance looks steady. Keep your pace.';
+
+    if (highFatigue) {
+      nextLevel = 'HIGH';
+      nextMessage =
+      'High fatigue signs detected. Stop and rest for 60 to 90 seconds.';
+    } else if (moderateFatigue) {
+      nextLevel = 'MODERATE';
+      nextMessage =
+      'Your pace or form is declining. Slow down and consider a short rest.';
+    }
+
+    if (nextLevel != _fatigueLevel) {
+      _fatigueLevel = nextLevel;
+      _fatigueMessage = nextMessage;
+
+      if (nextLevel == 'HIGH') {
+        _speakCoach('High fatigue signs detected. Please rest for 60 to 90 seconds.');
+      } else if (nextLevel == 'MODERATE') {
+        _speakCoach('Your performance is slowing. Take a short rest if needed.');
+      } else if (nextLevel == 'NORMAL') {
+        _fatigueMessage = 'Performance looks steady. Keep your pace.';
+      }
+    } else {
+      _fatigueMessage = nextMessage;
+    }
+  }
+
+  void _resetFatigueTracking() {
+    _fatigueLevel = 'NORMAL';
+    _fatigueMessage = 'Performance looks steady. Keep your pace.';
+    _baselineRepIntervals.clear();
+    _recentRepIntervals.clear();
+    _initialFormScores.clear();
+    _recentFormScores.clear();
+    _lastRepCompletedAt = null;
+    _lastFatigueSampleAt = null;
+  }
+
   Future<void> _processCameraImage(CameraImage image) async {
     if (_isProcessing) return;
 
@@ -553,6 +665,7 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
               _speakCoach('Lower into the squat');
             } else if (kneeAngle > 160 && _isSquattingDown) {
               _squatReps++;
+              _recordRepCompletion();
               _isSquattingDown = false;
               _squatStatus = 'REP COMPLETED';
               _speakCoach('Rep completed. Stand tall.');
@@ -576,6 +689,7 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
               _speakCoach('Lower your chest');
             } else if (elbowAngle > 160 && _isPushUpDown) {
               _pushUpReps++;
+              _recordRepCompletion();
               _isPushUpDown = false;
               _pushUpStatus = 'REP COMPLETED';
               _speakCoach('Push up. Rep completed.');
@@ -610,6 +724,7 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
               _speakCoach('Squeeze your biceps');
             } else if (_isBicepCurled && elbowAngle > 150) {
               _bicepCurlReps++;
+              _recordRepCompletion();
               _isBicepCurled = false;
               _bicepStartedExtended = true;
               _bicepCurlStatus = 'REP COMPLETED';
@@ -636,6 +751,7 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
               _speakCoach('Lower into the lunge');
             } else if (lungeAngle > 155 && _isLungeDown) {
               _lungeReps++;
+              _recordRepCompletion();
               _isLungeDown = false;
               _lungeStatus = 'REP COMPLETED';
               _speakCoach('Rep completed. Stand tall.');
@@ -664,6 +780,7 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
             } else if (shoulderPressAngle < 100 &&
                 _isShoulderPressedUp) {
               _shoulderPressReps++;
+              _recordRepCompletion();
               _isShoulderPressedUp = false;
               _shoulderPressStatus = 'REP COMPLETED';
               _speakCoach('Rep completed. Lower your arms.');
@@ -704,6 +821,7 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
         if (detected && _formScore > 0) {
           _formScoreTotal += _formScore;
           _formScoreSamples++;
+          _updateFatigueAssessment();
         }
       });
     } catch (e) {
@@ -847,6 +965,8 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
         'form_score': averageFormScore,
         'average_form_score': averageFormScore,
         'form_feedback': _formFeedback,
+        'fatigue_level': _fatigueLevel,
+        'fatigue_message': _fatigueMessage,
         'completed_at': FieldValue.serverTimestamp(),
         'source': 'ai_camera_coach',
       });
@@ -911,6 +1031,7 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
       _sessionStartTime = DateTime.now();
       _formScoreTotal = 0;
       _formScoreSamples = 0;
+      _resetFatigueTracking();
       _hasSavedSession = false;
 
       _formScore = 0;
@@ -1475,6 +1596,69 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
                 fontWeight: FontWeight.bold,
                 letterSpacing: 1.3,
               ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _buildFatigueIndicator(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFatigueIndicator() {
+    final Color indicatorColor;
+    final IconData indicatorIcon;
+
+    switch (_fatigueLevel) {
+      case 'HIGH':
+        indicatorColor = AppColors.error;
+        indicatorIcon = Icons.warning_rounded;
+        break;
+      case 'MODERATE':
+        indicatorColor = AppColors.warning;
+        indicatorIcon = Icons.hourglass_bottom_rounded;
+        break;
+      default:
+        indicatorColor = AppColors.success;
+        indicatorIcon = Icons.check_circle_rounded;
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: indicatorColor.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: indicatorColor.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(indicatorIcon, color: indicatorColor, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'FATIGUE: $_fatigueLevel',
+                  style: TextStyle(
+                    color: indicatorColor,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _fatigueMessage,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 11,
+                    height: 1.3,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
