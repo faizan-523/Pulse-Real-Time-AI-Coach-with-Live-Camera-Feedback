@@ -1456,152 +1456,144 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
     _selectedExercise == 'Squats' ? _squatFormScore : _formScore;
     final activeFeedback =
     _selectedExercise == 'Squats' ? _squatFeedback : _formFeedback;
-    final clampedProgress = (activeScore.clamp(0, 100)) / 100.0;
+    final clampedProgress = activeScore.clamp(0, 100) / 100.0;
+    final metricLabel = _selectedExercise == 'Plank' ? 'HOLD TIME' : 'REPS';
+    final metricValue = _selectedExercise == 'Plank'
+        ? '$_totalPlankSeconds s'
+        : _supportsRepTracking
+        ? '$_currentReps'
+        : '--';
+    final angleValue = (_supportsRepTracking || _selectedExercise == 'Plank')
+        ? '${_currentAngle.toStringAsFixed(0)}°'
+        : '--';
 
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: AppColors.surface.withValues(alpha: 0.95),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: AppColors.divider),
+        color: AppColors.background.withValues(alpha: 0.86),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.divider.withValues(alpha: 0.8)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                _selectedExercise == 'Plank'
-                    ? 'PLANK HOLD TIME'
-                    : '${_selectedExercise.toUpperCase()} REPS',
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 1.2,
+              Expanded(
+                child: _compactMetric(
+                  label: metricLabel,
+                  value: metricValue,
+                  valueColor: AppColors.primary,
                 ),
               ),
-              Text(
-                _angleLabel,
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 1.2,
+              Container(
+                width: 1,
+                height: 34,
+                color: AppColors.divider,
+                margin: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              Expanded(
+                child: _compactMetric(
+                  label: _angleLabel,
+                  value: angleValue,
+                  valueColor: AppColors.textPrimary,
+                  alignEnd: true,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 8),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Text(
-                _selectedExercise == 'Plank'
-                    ? '$_totalPlankSeconds'
-                    : _supportsRepTracking
-                    ? '$_currentReps'
-                    : '--',
-                style: const TextStyle(
-                  color: AppColors.primary,
-                  fontSize: 42,
-                  fontWeight: FontWeight.bold,
+              Expanded(
+                child: Text(
+                  _currentStatus,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.primary,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.5,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               Text(
-                (_supportsRepTracking || _selectedExercise == 'Plank')
-                    ? '${_currentAngle.toStringAsFixed(0)}°'
-                    : '--',
+                'FORM $activeScore/100',
                 style: const TextStyle(
                   color: AppColors.textPrimary,
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
+              const SizedBox(width: 8),
+              _buildFatigueIndicator(),
             ],
           ),
-          const SizedBox(height: 12),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceLight,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppColors.divider),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'RULE-BASED FORM SCORE',
-                      style: TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 1,
-                      ),
-                    ),
-                    Text(
-                      '$activeScore/100',
-                      style: const TextStyle(
-                        color: AppColors.primary,
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: LinearProgressIndicator(
-                    value: clampedProgress,
-                    minHeight: 8,
-                    backgroundColor: AppColors.divider,
-                    valueColor: const AlwaysStoppedAnimation<Color>(
-                      AppColors.primary,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  activeFeedback,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              _currentStatus,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: AppColors.primary,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 1.3,
+          const SizedBox(height: 5),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(
+              value: clampedProgress,
+              minHeight: 4,
+              backgroundColor: AppColors.divider,
+              valueColor: const AlwaysStoppedAnimation<Color>(
+                AppColors.primary,
               ),
             ),
           ),
-          const SizedBox(height: 10),
-          _buildFatigueIndicator(),
+          const SizedBox(height: 5),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              activeFeedback,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 9,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
         ],
       ),
+    );
+  }
+
+  Widget _compactMetric({
+    required String label,
+    required String value,
+    required Color valueColor,
+    bool alignEnd = false,
+  }) {
+    return Column(
+      crossAxisAlignment:
+      alignEnd ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: AppColors.textSecondary,
+            fontSize: 9,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.8,
+          ),
+        ),
+        const SizedBox(height: 1),
+        Text(
+          value,
+          style: TextStyle(
+            color: valueColor,
+            fontSize: 25,
+            height: 1.0,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+      ],
     );
   }
 
@@ -1624,41 +1616,22 @@ class _CameraCoachScreenState extends State<CameraCoachScreen> {
     }
 
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
       decoration: BoxDecoration(
-        color: indicatorColor.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: indicatorColor.withValues(alpha: 0.45)),
+        color: indicatorColor.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(indicatorIcon, color: indicatorColor, size: 20),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'FATIGUE: $_fatigueLevel',
-                  style: TextStyle(
-                    color: indicatorColor,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  _fatigueMessage,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 11,
-                    height: 1.3,
-                  ),
-                ),
-              ],
+          Icon(indicatorIcon, color: indicatorColor, size: 12),
+          const SizedBox(width: 4),
+          Text(
+            _fatigueLevel,
+            style: TextStyle(
+              color: indicatorColor,
+              fontSize: 8,
+              fontWeight: FontWeight.w900,
             ),
           ),
         ],
