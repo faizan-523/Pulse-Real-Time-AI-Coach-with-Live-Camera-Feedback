@@ -5,6 +5,7 @@ import '../progress/progress_screen.dart';
 import '../ai_coach/ai_coach_screen.dart';
 import '../profile/profile_screen.dart';
 import '../workouts/daily_plan/daily_workout_plan_screen.dart';
+import '../notifications/notifications_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final List<String> selectedSports;
@@ -145,7 +146,17 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         const Spacer(),
-        _headerIcon(Icons.notifications_none_rounded),
+        _headerIcon(
+          Icons.notifications_none_rounded,
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const NotificationsScreen(),
+              ),
+            );
+          },
+        ),
         const SizedBox(width: 10),
         GestureDetector(
           onTap: () {
@@ -175,7 +186,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _headerIcon(IconData icon) {
+  Widget _headerIcon(IconData icon, {VoidCallback? onTap}) {
     return Container(
       height: 44,
       width: 44,
@@ -185,7 +196,7 @@ class _HomeScreenState extends State<HomeScreen> {
         border: Border.all(color: AppColors.divider),
       ),
       child: IconButton(
-        onPressed: () => showComingSoon('Notifications'),
+        onPressed: onTap,
         icon: Icon(icon, color: AppColors.textPrimary, size: 21),
       ),
     );
@@ -699,46 +710,46 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-Widget _navItem(
-IconData icon,
-String label,
-bool isSelected, {
-VoidCallback? onTap,
-}) {
-return InkWell(
-borderRadius: BorderRadius.circular(14),
-onTap: isSelected
-? null
-: onTap ?? () => showComingSoon(label),
-child: Padding(
-padding: const EdgeInsets.symmetric(
-horizontal: 8,
-vertical: 5,
-),
-child: Column(
-mainAxisSize: MainAxisSize.min,
-children: [
-Icon(
-icon,
-color: isSelected
-? AppColors.primary
-: AppColors.textSecondary,
-size: 22,
-),
-const SizedBox(height: 5),
-Text(
-label,
-style: TextStyle(
-color: isSelected
-? AppColors.primary
-: AppColors.textSecondary,
-fontSize: 9,
-fontWeight: FontWeight.w600,
-),
-),
-],
-),
-),
-);
-}
+  Widget _navItem(
+      IconData icon,
+      String label,
+      bool isSelected, {
+        VoidCallback? onTap,
+      }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: isSelected
+          ? null
+          : onTap ?? () => showComingSoon(label),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: 8,
+          vertical: 5,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              color: isSelected
+                  ? AppColors.primary
+                  : AppColors.textSecondary,
+              size: 22,
+            ),
+            const SizedBox(height: 5),
+            Text(
+              label,
+              style: TextStyle(
+                color: isSelected
+                    ? AppColors.primary
+                    : AppColors.textSecondary,
+                fontSize: 9,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

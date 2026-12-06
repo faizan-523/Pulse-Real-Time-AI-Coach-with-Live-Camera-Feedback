@@ -1,13 +1,15 @@
-
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../core/theme/app_colors.dart';
-import '../onboarding/onboarding_screen.dart';
-import '../home/home_screen.dart';
+import '../../data/preferences_service.dart';
+import '../../firebase_options.dart';
 import '../auth/login_screen.dart';
+import '../home/home_screen.dart';
+import '../onboarding/onboarding_screen.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -21,6 +23,9 @@ class _SplashScreenState extends State<SplashScreen>
   late final AnimationController _controller;
   late final Animation<double> _fadeAnimation;
   late final Animation<double> _scaleAnimation;
+
+  bool _isLoading = true;
+  String? _errorMessage;
 
   @override
   void initState() {
@@ -37,7 +42,7 @@ class _SplashScreenState extends State<SplashScreen>
 
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1400),
+      duration: const Duration(milliseconds: 900),
     );
 
     _fadeAnimation = CurvedAnimation(
@@ -46,7 +51,7 @@ class _SplashScreenState extends State<SplashScreen>
     );
 
     _scaleAnimation = Tween<double>(
-      begin: 0.75,
+      begin: 0.82,
       end: 1.0,
     ).animate(
       CurvedAnimation(
@@ -56,25 +61,37 @@ class _SplashScreenState extends State<SplashScreen>
     );
 
     _controller.forward();
-
-    Future.delayed(const Duration(seconds: 3), () {
-      if (mounted) {
-        _checkUserSession();
-      }
-    });
+    _initializeAndCheckUserSession();
   }
 
-  Future<void> _checkUserSession() async {
-    final user = FirebaseAuth.instance.currentUser;
-
+  Future<void> _initializeAndCheckUserSession() async {
     if (!mounted) return;
 
-    if (user == null) {
-      _navigateTo(const LoginScreen());
-      return;
-    }
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
 
     try {
+      // Preferences are needed by the app settings and reminder controls.
+      await PreferencesService.instance.init();
+
+      // Firebase must be ready before FirebaseAuth / Firestore are accessed.
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp(
+          options: DefaultFirebaseOptions.currentPlatform,
+        );
+      }
+
+      if (!mounted) return;
+
+      final user = FirebaseAuth.instance.currentUser;
+
+      if (user == null) {
+        _navigateTo(const LoginScreen());
+        return;
+      }
+
       final doc = await FirebaseFirestore.instance
           .collection('users')
           .doc(user.uid)
@@ -91,11 +108,9 @@ class _SplashScreenState extends State<SplashScreen>
 
       _navigateTo(
         HomeScreen(
-          selectedSports:
-          List<String>.from(data['selectedSports'] ?? []),
+          selectedSports: List<String>.from(data['selectedSports'] ?? []),
           fitnessLevel: data['fitnessLevel'] ?? 'Beginner',
-          selectedGoals:
-          List<String>.from(data['selectedGoals'] ?? []),
+          selectedGoals: List<String>.from(data['selectedGoals'] ?? []),
           trainingExperience:
           data['trainingExperience'] ?? 'Just Starting',
           trainingTime: data['trainingTime'] ?? '10–15 Minutes',
@@ -104,17 +119,17 @@ class _SplashScreenState extends State<SplashScreen>
     } catch (e) {
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Unable to load your profile. Please try again.'),
-        ),
-      );
-
-      _navigateTo(const LoginScreen());
+      setState(() {
+        _isLoading = false;
+        _errorMessage =
+        'Unable to start Pulse. Check your internet connection and try again.';
+      });
     }
   }
 
   void _navigateTo(Widget screen) {
+    if (!mounted) return;
+
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(builder: (_) => screen),
     );
@@ -174,6 +189,37 @@ class _SplashScreenState extends State<SplashScreen>
                     letterSpacing: 2,
                   ),
                 ),
+                if (_isLoading) ...[
+                  const SizedBox(height: 28),
+                  const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ],
+                if (_errorMessage != null) ...[
+                  const SizedBox(height: 22),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 32),
+                    child: Text(
+                      _errorMessage!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12,
+                        height: 1.5,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  ElevatedButton(
+                    onPressed: _initializeAndCheckUserSession,
+                    child: const Text('TRY AGAIN'),
+                  ),
+                ],
               ],
             ),
           ),
